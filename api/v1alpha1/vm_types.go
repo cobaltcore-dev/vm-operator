@@ -66,6 +66,24 @@ const (
 	// status=Unknown: not yet checked.
 	ConditionTypeNovaInSync VMConditionType = "NovaInSync"
 
+	// ConditionTypeLibvirtSynced is set by the libvirt controller after each reconcile.
+	// status=True: reconcile succeeded; ObservedHosts reflects current LibvirtDomain state.
+	// status=False: reconcile failed — see reason and message.
+	// Absent: controller has never run for this VM.
+	ConditionTypeLibvirtSynced VMConditionType = "LibvirtSynced"
+
+	// ConditionTypeLibvirtRunning is set by the libvirt controller based on the observed domain state.
+	// status=True: exactly one domain observed in running state.
+	// status=False: domain is shutoff, crashed, paused, blocked, gone, or not found.
+	// status=Unknown: VM visible on multiple hosts simultaneously (migration or stuck domain).
+	ConditionTypeLibvirtRunning VMConditionType = "LibvirtRunning"
+
+	// ConditionTypeLibvirtMigrating is set by the libvirt controller when a migration job is detected.
+	// status=True: at least one domain has an active migration job.
+	// status=False: no active migration job observed.
+	// status=Unknown: multiple domains observed but no migration job detected (stuck or race condition).
+	ConditionTypeLibvirtMigrating VMConditionType = "LibvirtMigrating"
+
 	// ConditionTypeNovaSynced is set by the Nova sync controller to record the
 	// outcome of reflecting Nova's view of the server onto this resource.
 	// status=True: the resource reflects the latest successful Nova fetch.
@@ -136,6 +154,36 @@ const (
 	ConditionReasonTerminatingNovaGone = "NovaGone"
 	// ConditionReasonTerminatingConfirmed is set when both libvirt and Nova agree the VM is gone.
 	ConditionReasonTerminatingConfirmed = "Confirmed"
+)
+
+// Reasons for ConditionTypeLibvirtSynced.
+const (
+	// ConditionReasonLibvirtSyncedUpToDate is set when reconcile succeeded.
+	ConditionReasonLibvirtSyncedUpToDate = "UpToDate"
+	// ConditionReasonLibvirtSyncedError is set when reconcile failed (list or patch error).
+	ConditionReasonLibvirtSyncedError = "SyncError"
+)
+
+// Reasons for ConditionTypeLibvirtRunning.
+const (
+	ConditionReasonLibvirtRunningRunning   = "Running"
+	ConditionReasonLibvirtRunningBlocked   = "Blocked"
+	ConditionReasonLibvirtRunningShutoff   = "Shutoff"
+	ConditionReasonLibvirtRunningCrashed   = "Crashed"
+	ConditionReasonLibvirtRunningPaused    = "Paused"
+	ConditionReasonLibvirtRunningGone      = "Gone"
+	ConditionReasonLibvirtRunningUnknown   = "Unknown"
+	ConditionReasonLibvirtRunningNotFound  = "NotFound"
+	ConditionReasonLibvirtRunningMultiHost = "MultiHost"
+)
+
+// Reasons for ConditionTypeLibvirtMigrating.
+const (
+	ConditionReasonLibvirtMigratingOngoing         = "Ongoing"
+	ConditionReasonLibvirtMigratingIdle            = "Idle"
+	ConditionReasonLibvirtMigratingNotFound        = "NotFound"
+	ConditionReasonLibvirtMigratingMultiHostNoJob  = "MultiHostNoJob"
+	ConditionReasonLibvirtMigratingMultiHostExcess = "MultiHostExcess"
 )
 
 // Reasons for ConditionTypeScheduled. Note that these are only the explicitly
@@ -424,7 +472,59 @@ type LibvirtStatus struct {
 }
 
 // LibvirtHostInfo holds the libvirt-reported state of a VM on a specific host.
-type LibvirtHostInfo struct{}
+type LibvirtHostInfo struct {
+	// State is the human-readable libvirt state (e.g. "running", "shutoff").
+	// +kubebuilder:validation:Optional
+	State string `json:"state,omitempty"`
+
+	// StateCode is the raw numeric libvirt state code from DomainGetInfo.
+	// +kubebuilder:validation:Optional
+	StateCode int32 `json:"stateCode,omitempty"`
+
+	// StateReason is the human-readable reason from DomainGetState (e.g. "DomainPausedWatchdog").
+	// +kubebuilder:validation:Optional
+	StateReason string `json:"stateReason,omitempty"`
+
+	// MigrationRole is "source" or "destination" when a migration job is active.
+	// +kubebuilder:validation:Optional
+	MigrationRole string `json:"migrationRole,omitempty"`
+
+	// MigrationJob is the libvirt migration job type (e.g. "DomainJobBounded").
+	// +kubebuilder:validation:Optional
+	MigrationJob string `json:"migrationJobType,omitempty"`
+
+	// MaxMemoryKB is the configured memory ceiling from DomainGetInfo, in KiB.
+	// +kubebuilder:validation:Optional
+	MaxMemoryKB int64 `json:"maxMemoryKB,omitempty"`
+
+	// MemoryKB is the memory currently in use from DomainGetInfo, in KiB.
+	// +kubebuilder:validation:Optional
+	MemoryKB int64 `json:"memoryKB,omitempty"`
+
+	// VCPUs is the number of virtual CPUs from DomainGetInfo.
+	// +kubebuilder:validation:Optional
+	VCPUs int32 `json:"vcpus,omitempty"`
+
+	// LastChanged is the RFC3339Micro timestamp of the last state change as reported by the exporter.
+	// +kubebuilder:validation:Optional
+	LastChanged string `json:"lastChanged,omitempty"`
+
+	// NovaMetadata holds the Nova instance metadata as observed by the libvirt exporter.
+	// +kubebuilder:validation:Optional
+	NovaMetadata *LibvirtNovaMetadata `json:"novaMetadata,omitempty"`
+}
+
+// LibvirtNovaMetadata is the Nova instance metadata parsed by the libvirt exporter
+// from the domain XML and stored on each observed host entry.
+type LibvirtNovaMetadata struct {
+	// Name is the Nova instance name.
+	// +kubebuilder:validation:Optional
+	Name string `json:"name,omitempty"`
+
+	// Flavor is the Nova flavor name.
+	// +kubebuilder:validation:Optional
+	Flavor string `json:"flavor,omitempty"`
+}
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
@@ -444,6 +544,9 @@ type LibvirtHostInfo struct{}
 // +kubebuilder:printcolumn:JSONPath=".status.nova.status",name="NovaState",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".spec.nova.flavor.name",name="NovaFlavor",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"NovaSynced\")].reason",name="NovaSync",type="string",priority=1
+// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"LibvirtRunning\")].reason",name="LibvirtRunning",type="string",priority=1
+// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"LibvirtMigrating\")].reason",name="LibvirtMigrating",type="string",priority=1
+// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"LibvirtSynced\")].reason",name="LibvirtSync",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".spec.hypervisorType",name="Hv",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".spec.cortex.intent",name="LastOp",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".metadata.creationTimestamp",name="Age",type="date",priority=1

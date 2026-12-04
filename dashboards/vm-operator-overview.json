@@ -284,6 +284,66 @@
             }
           ]
         }
+      },
+      "libvirtReconcileOutcomes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Libvirt reconcile outcomes / s",
+            "description": "Rate of LibvirtDomain reconciles by outcome (synced, noop, error)."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {}
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "sum by (outcome) (rate(vm_operator_libvirt_reconcile_total{job=~\"vm-operator.*\"}[5m]))",
+                    "seriesNameFormat": "{{outcome}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "libvirtReconcileLatencyP99": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Libvirt reconcile latency (p99)",
+            "description": "99th percentile duration of a LibvirtDomain reconcile by outcome."
+          },
+          "plugin": {
+            "kind": "TimeSeriesChart",
+            "spec": {
+              "yAxis": {
+                "format": {
+                  "unit": "seconds"
+                }
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "TimeSeriesQuery",
+              "spec": {
+                "plugin": {
+                  "kind": "PrometheusTimeSeriesQuery",
+                  "spec": {
+                    "query": "histogram_quantile(0.99, sum by (le, outcome) (rate(vm_operator_libvirt_reconcile_duration_seconds_bucket{job=~\"vm-operator.*\"}[5m])))",
+                    "seriesNameFormat": "{{outcome}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
       }
     },
     "layouts": [
@@ -376,6 +436,37 @@
               "height": 8,
               "content": {
                 "$ref": "#/spec/panels/pollDurationP99"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Libvirt Controller",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/libvirtReconcileOutcomes"
+              }
+            },
+            {
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 8,
+              "content": {
+                "$ref": "#/spec/panels/libvirtReconcileLatencyP99"
               }
             }
           ]

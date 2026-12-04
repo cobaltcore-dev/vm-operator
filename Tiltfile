@@ -132,6 +132,12 @@ k8s_yaml(local(' '.join([
     'kubectl label --local -f - perses.dev/resource=true --dry-run=client -o yaml',
 ]), quiet=True))
 
+########### LibvirtDomain CRD (from libvirt-kubernetes-exporter)
+# Fetched directly from GitHub so no sibling repo checkout is required.
+k8s_yaml(local(
+    'curl -sSf https://raw.githubusercontent.com/cobaltcore-dev/libvirt-kubernetes-exporter/main/charts/libvirt-kubernetes-exporter/crds/kvm.cloud.sap_libvirtdomains.yaml',
+))
+
 ########### VM operator chart
 # Render the Helm chart from dist/. We point the manager image at the Tilt-built
 # IMAGE (Tilt substitutes the built tag by ref) and satisfy the owner-info

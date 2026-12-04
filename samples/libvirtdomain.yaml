@@ -1,0 +1,31 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+# A minimal LibvirtDomain for local development. The name follows the
+# $host-$uuid convention used by the libvirt-kubernetes-exporter. The UUID
+# matches the VirtualMachine in vm.yaml so the libvirt controller can
+# reconcile them together.
+#
+# Apply alongside vm.yaml:
+#   kubectl apply -f samples/vm.yaml
+#   kubectl apply -f samples/libvirtdomain.yaml
+apiVersion: kvm.cloud.sap/v1alpha1
+kind: LibvirtDomain
+metadata:
+  name: host001-00000000-0000-0000-0000-000000000001
+  labels:
+    libvirt.kvm.cloud.sap/uuid: 00000000-0000-0000-0000-000000000001
+status:
+  host: host001
+  name: instance-00000001
+  uuid: 00000000-0000-0000-0000-000000000001
+  state: running
+  stateCode: 1
+  stateReason: DomainRunningBooted
+  maxMemoryKB: 8388608
+  memoryKB: 8388608
+  vcpus: 4
+  lastChanged: "2026-12-02T10:00:00.000000Z"
+  novaMetadata:
+    name: my-test-vm
+    flavor: m1.large

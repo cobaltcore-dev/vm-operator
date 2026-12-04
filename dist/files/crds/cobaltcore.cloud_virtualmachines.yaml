@@ -48,6 +48,18 @@ spec:
       name: NovaSync
       priority: 1
       type: string
+    - jsonPath: .status.conditions[?(@.type=="LibvirtRunning")].reason
+      name: LibvirtRunning
+      priority: 1
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="LibvirtMigrating")].reason
+      name: LibvirtMigrating
+      priority: 1
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="LibvirtSynced")].reason
+      name: LibvirtSync
+      priority: 1
+      type: string
     - jsonPath: .spec.hypervisorType
       name: Hv
       priority: 1
@@ -504,6 +516,57 @@ spec:
                     additionalProperties:
                       description: LibvirtHostInfo holds the libvirt-reported state
                         of a VM on a specific host.
+                      properties:
+                        lastChanged:
+                          description: LastChanged is the RFC3339Micro timestamp of
+                            the last state change as reported by the exporter.
+                          type: string
+                        maxMemoryKB:
+                          description: MaxMemoryKB is the configured memory ceiling
+                            from DomainGetInfo, in KiB.
+                          format: int64
+                          type: integer
+                        memoryKB:
+                          description: MemoryKB is the memory currently in use from
+                            DomainGetInfo, in KiB.
+                          format: int64
+                          type: integer
+                        migrationJobType:
+                          description: MigrationJob is the libvirt migration job type
+                            (e.g. "DomainJobBounded").
+                          type: string
+                        migrationRole:
+                          description: MigrationRole is "source" or "destination"
+                            when a migration job is active.
+                          type: string
+                        novaMetadata:
+                          description: NovaMetadata holds the Nova instance metadata
+                            as observed by the libvirt exporter.
+                          properties:
+                            flavor:
+                              description: Flavor is the Nova flavor name.
+                              type: string
+                            name:
+                              description: Name is the Nova instance name.
+                              type: string
+                          type: object
+                        state:
+                          description: State is the human-readable libvirt state (e.g.
+                            "running", "shutoff").
+                          type: string
+                        stateCode:
+                          description: StateCode is the raw numeric libvirt state
+                            code from DomainGetInfo.
+                          format: int32
+                          type: integer
+                        stateReason:
+                          description: StateReason is the human-readable reason from
+                            DomainGetState (e.g. "DomainPausedWatchdog").
+                          type: string
+                        vcpus:
+                          description: VCPUs is the number of virtual CPUs from DomainGetInfo.
+                          format: int32
+                          type: integer
                       type: object
                     description: ObservedHosts maps hostnames to their observed VM
                       state.
