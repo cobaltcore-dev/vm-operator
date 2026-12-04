@@ -1,0 +1,26 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: kvm.cloud.sap/v1alpha1
+kind: LibvirtDomain
+metadata:
+  name: host002-00000000-0000-0000-0000-000000000001
+  labels:
+    libvirt.kvm.cloud.sap/uuid: 00000000-0000-0000-0000-000000000001
+status:
+  host: host002
+  name: instance-00000001
+  uuid: 00000000-0000-0000-0000-000000000001
+  state: running
+  stateCode: 1
+  stateReason: DomainRunningMigrated
+  maxMemoryKB: 8388608
+  memoryKB: 8388608
+  vcpus: 4
+  lastChanged: "2026-12-02T10:00:00.000000Z"
+  migration:
+    role: destination
+    jobType: DomainJobUnbounded
+  novaMetadata:
+    name: my-test-vm
+    flavor: m1.large

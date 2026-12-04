@@ -47,6 +47,15 @@ rules:
       - update
       - patch
       - delete
+  # Read LibvirtDomain CRDs from the libvirt-kubernetes-exporter (libvirt controller).
+  - apiGroups:
+      - kvm.cloud.sap
+    resources:
+      - libvirtdomains
+    verbs:
+      - get
+      - list
+      - watch
   # Event recording.
   - apiGroups:
       - ""

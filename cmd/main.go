@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cluster"
@@ -21,9 +22,11 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	mcl "github.com/cobaltcore-dev/cortex/pkg/multicluster"
+	lveapi "github.com/cobaltcore-dev/libvirt-kubernetes-exporter/api/v1alpha1"
 
 	v1alpha1 "github.com/cobaltcore-dev/vm-operator/api/v1alpha1"
 	"github.com/cobaltcore-dev/vm-operator/internal/config"
+	"github.com/cobaltcore-dev/vm-operator/internal/libvirt"
 	"github.com/cobaltcore-dev/vm-operator/internal/nova"
 	vmopmcl "github.com/cobaltcore-dev/vm-operator/pkg/multicluster"
 )
@@ -41,6 +44,10 @@ var (
 func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 	utilruntime.Must(v1alpha1.AddToScheme(scheme))
+	utilruntime.Must(lveapi.AddToScheme(scheme))
+	// Register metav1 internal types (e.g. ListOptions) for the exporter's group/version.
+	// Without this the cache reflector cannot convert v1.ListOptions for kvm.cloud.sap/v1alpha1.
+	metav1.AddToGroupVersion(scheme, lveapi.GroupVersion)
 }
 
 func main() {
@@ -209,6 +216,19 @@ func main() {
 			setupLog.Error(err, "unable to create controller", "controller", "nova-garbagecollector")
 			os.Exit(1)
 		}
+	}
+
+	// Libvirt controller: watches LibvirtDomain CRDs from compute clusters and
+	// reflects libvirt state onto the matching VirtualMachine status.
+	libvirtMetrics := libvirt.NewMetrics()
+	metrics.Registry.MustRegister(libvirtMetrics)
+	if err := (&libvirt.Controller{
+		Client:  multiclusterClient,
+		Scheme:  mgr.GetScheme(),
+		Metrics: libvirtMetrics,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "libvirt")
+		os.Exit(1)
 	}
 
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {

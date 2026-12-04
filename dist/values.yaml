@@ -81,6 +81,8 @@ multicluster:
         gvks:
           - cobaltcore.cloud/v1alpha1/VirtualMachine
           - cobaltcore.cloud/v1alpha1/VirtualMachineList
+          - kvm.cloud.sap/v1alpha1/LibvirtDomain
+          - kvm.cloud.sap/v1alpha1/LibvirtDomainList
       # Resources managed in remote clusters. Each remote apiserver must accept
       # the manager ServiceAccount's tokens (see structured auth). VirtualMachine
       # writes are routed to the remote whose labels.availabilityZone matches the

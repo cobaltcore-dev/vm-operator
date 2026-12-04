@@ -1,0 +1,45 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+# Two LibvirtDomain objects simulating an active live migration for the VM in
+# vm.yaml. host001 is the source (paused, sending memory), host002 is the
+# destination (running, receiving memory).
+#
+# Expected conditions on the VirtualMachine:
+#   LibvirtRunning=Unknown/MultiHost
+#   LibvirtMigrating=True/Ongoing
+#   LibvirtSynced=True/UpToDate
+#
+# Apply alongside vm.yaml:
+#   kubectl apply -f samples/vm.yaml
+#   kubectl apply -f samples/libvirtdomain-migration-source.yaml
+#   kubectl apply -f samples/libvirtdomain-migration-destination.yaml
+#   kubectl patch libvirtdomain host001-00000000-0000-0000-0000-000000000001 \
+#     --type=merge --subresource=status \
+#     --patch-file=samples/libvirtdomain-migration-source.yaml
+#   kubectl patch libvirtdomain host002-00000000-0000-0000-0000-000000000001 \
+#     --type=merge --subresource=status \
+#     --patch-file=samples/libvirtdomain-migration-destination.yaml
+apiVersion: kvm.cloud.sap/v1alpha1
+kind: LibvirtDomain
+metadata:
+  name: host001-00000000-0000-0000-0000-000000000001
+  labels:
+    libvirt.kvm.cloud.sap/uuid: 00000000-0000-0000-0000-000000000001
+status:
+  host: host001
+  name: instance-00000001
+  uuid: 00000000-0000-0000-0000-000000000001
+  state: shutoff
+  stateCode: 3
+  stateReason: DomainPausedMigration
+  maxMemoryKB: 8388608
+  memoryKB: 8388608
+  vcpus: 4
+  lastChanged: "2026-12-02T10:00:00.000000Z"
+  migration:
+    role: source
+    jobType: DomainJobUnbounded
+  novaMetadata:
+    name: my-test-vm
+    flavor: m1.large

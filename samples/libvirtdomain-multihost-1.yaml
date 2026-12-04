@@ -1,0 +1,46 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+# Three LibvirtDomain objects simulating an anomalous multihost state for the
+# VM in vm.yaml. No migration job is present — three active domains is always
+# a problem and should trigger an alert.
+#
+# Expected conditions on the VirtualMachine:
+#   LibvirtRunning=Unknown/MultiHost
+#   LibvirtMigrating=Unknown/MultiHostExcess
+#   LibvirtSynced=True/UpToDate
+#
+# Apply alongside vm.yaml:
+#   kubectl apply -f samples/vm.yaml
+#   kubectl apply -f samples/libvirtdomain-multihost-1.yaml
+#   kubectl apply -f samples/libvirtdomain-multihost-2.yaml
+#   kubectl apply -f samples/libvirtdomain-multihost-3.yaml
+#   kubectl patch libvirtdomain host001-00000000-0000-0000-0000-000000000001 \
+#     --type=merge --subresource=status \
+#     --patch-file=samples/libvirtdomain-multihost-1.yaml
+#   kubectl patch libvirtdomain host002-00000000-0000-0000-0000-000000000001 \
+#     --type=merge --subresource=status \
+#     --patch-file=samples/libvirtdomain-multihost-2.yaml
+#   kubectl patch libvirtdomain host003-00000000-0000-0000-0000-000000000001 \
+#     --type=merge --subresource=status \
+#     --patch-file=samples/libvirtdomain-multihost-3.yaml
+apiVersion: kvm.cloud.sap/v1alpha1
+kind: LibvirtDomain
+metadata:
+  name: host001-00000000-0000-0000-0000-000000000001
+  labels:
+    libvirt.kvm.cloud.sap/uuid: 00000000-0000-0000-0000-000000000001
+status:
+  host: host001
+  name: instance-00000001
+  uuid: 00000000-0000-0000-0000-000000000001
+  state: running
+  stateCode: 1
+  stateReason: DomainRunningBooted
+  maxMemoryKB: 8388608
+  memoryKB: 8388608
+  vcpus: 4
+  lastChanged: "2026-12-02T10:00:00.000000Z"
+  novaMetadata:
+    name: my-test-vm
+    flavor: m1.large

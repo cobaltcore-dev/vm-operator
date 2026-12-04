@@ -66,7 +66,8 @@ local cluster. The [`Tiltfile`](Tiltfile) builds the operator image from the
 image wired in, applies [`samples/vm.yaml`](samples/vm.yaml) so the operator has
 a `VirtualMachine` to reconcile, and brings up a local monitoring stack so the
 chart's metrics, `ServiceMonitor`, and alerts are actually scraped and
-evaluated.
+evaluated. To test without an OpenStack environment, see [`samples/`](samples/README.md)
+for ready-made scenarios that run entirely against a local kind cluster.
 
 The monitoring stack consists of:
 
