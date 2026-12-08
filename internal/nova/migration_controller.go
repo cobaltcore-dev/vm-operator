@@ -106,6 +106,11 @@ type MigrationController struct {
 	// Metrics records migration instrumentation. May be nil (no-op).
 	Metrics *Metrics
 
+	// Sync, if set, is asked to adopt a Nova migration right away when a
+	// migration is skipped because of it, so the ongoing migration reaches the
+	// VM without waiting for the next periodic sync.
+	Sync *MigrationSync
+
 	// now returns the current time; overridable in tests.
 	now func() time.Time
 }
@@ -397,6 +402,7 @@ func (r *migrationReconcile) admit(ctx context.Context, vm *v1alpha1.VirtualMach
 		return ctrl.Result{}, nil
 	case busy.reason != "":
 		r.skip(busy.reason, busy.message)
+		r.c.Sync.TriggerVM(vmName)
 		return ctrl.Result{}, nil
 	}
 
@@ -428,6 +434,7 @@ func (r *migrationReconcile) admit(ctx context.Context, vm *v1alpha1.VirtualMach
 		if gophercloud.ResponseCodeIs(err, http.StatusConflict) {
 			if again, cerr := r.c.novaBusy(ctx, vmName, r.now.Time); cerr == nil && again.reason != "" {
 				r.skip(again.reason, again.message)
+				r.c.Sync.TriggerVM(vmName)
 				return ctrl.Result{}, nil
 			}
 		}

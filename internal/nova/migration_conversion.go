@@ -133,3 +133,26 @@ func novaMigrationStatus(m *migrations.Migration, syncTime metav1.Time) *v1alpha
 		LastSyncTime:  &syncTime,
 	}
 }
+
+// adoptedMigration builds the VirtualMachineMigration resource the sync loop
+// creates for a Nova migration started outside this API. Its name is the Nova
+// migration uuid; the reconciler fills in the status on its first pass.
+func adoptedMigration(m *migrations.Migration, t v1alpha1.MigrationType, vm *v1alpha1.VirtualMachine) *v1alpha1.VirtualMachineMigration {
+	labels := map[string]string{
+		v1alpha1.LabelVirtualMachine: m.InstanceID,
+		v1alpha1.LabelOrigin:         v1alpha1.MigrationOriginNova,
+	}
+	if vm.Spec.Region != "" {
+		labels[v1alpha1.LabelRegion] = vm.Spec.Region
+	}
+	if vm.Spec.AZ != "" {
+		labels[v1alpha1.LabelAZ] = vm.Spec.AZ
+	}
+	return &v1alpha1.VirtualMachineMigration{
+		ObjectMeta: metav1.ObjectMeta{Name: m.UUID, Labels: labels},
+		Spec: v1alpha1.VMMSpec{
+			VirtualMachineName: m.InstanceID,
+			Type:               t,
+		},
+	}
+}

@@ -74,6 +74,8 @@ type Metrics struct {
 
 	migrationReconcileTotal *prometheus.CounterVec
 	migrationResultTotal    *prometheus.CounterVec
+	migrationAdoptTotal     *prometheus.CounterVec
+	migrationSyncDuration   *prometheus.HistogramVec
 }
 
 // Compile-time assertion that *Metrics is a Collector.
@@ -134,6 +136,15 @@ func NewMetrics() *Metrics {
 			Name: metricPrefix + "migration_result_total",
 			Help: "Total number of VirtualMachineMigrations reaching a terminal state, by type, result and reason.",
 		}, []string{"type", "result", "reason"}),
+		migrationAdoptTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: metricPrefix + "migration_adopt_total",
+			Help: "Total number of Nova migrations adopted as VirtualMachineMigrations, by outcome.",
+		}, []string{"outcome"}),
+		migrationSyncDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    metricPrefix + "migration_sync_duration_seconds",
+			Help:    "Duration of a Nova migration sync loop iteration in seconds, by result.",
+			Buckets: []float64{0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
+		}, []string{"result"}),
 	}
 }
 
@@ -145,7 +156,8 @@ func (m *Metrics) collectors() []prometheus.Collector {
 		m.servers, m.managedVMs, m.lastPollEnqueued,
 		m.apiRequestsTotal, m.apiRequestDuration,
 		m.pruneTotal,
-		m.migrationReconcileTotal, m.migrationResultTotal,
+		m.migrationReconcileTotal, m.migrationResultTotal, m.migrationAdoptTotal,
+		m.migrationSyncDuration,
 	}
 }
 
@@ -230,6 +242,22 @@ func (m *Metrics) recordMigrationResult(migrationType, result, reason string) {
 		return
 	}
 	m.migrationResultTotal.WithLabelValues(migrationType, result, reason).Inc()
+}
+
+// recordMigrationAdopt counts an adoption attempt by the migration sync loop.
+func (m *Metrics) recordMigrationAdopt(outcome string) {
+	if m == nil {
+		return
+	}
+	m.migrationAdoptTotal.WithLabelValues(outcome).Inc()
+}
+
+// observeMigrationSync records the duration of a migration sync iteration.
+func (m *Metrics) observeMigrationSync(result string, start time.Time) {
+	if m == nil {
+		return
+	}
+	m.migrationSyncDuration.WithLabelValues(result).Observe(time.Since(start).Seconds())
 }
 
 // meteredOpenStackClient wraps an OpenStackClient and records request count,
