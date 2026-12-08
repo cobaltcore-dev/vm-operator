@@ -1,0 +1,410 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.21.0
+  name: virtualmachinemigrations.cobaltcore.cloud
+spec:
+  group: cobaltcore.cloud
+  names:
+    kind: VirtualMachineMigration
+    listKind: VirtualMachineMigrationList
+    plural: virtualmachinemigrations
+    shortNames:
+    - vmm
+    singular: virtualmachinemigration
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.virtualMachineName
+      name: VM
+      type: string
+    - jsonPath: .spec.type
+      name: Type
+      type: string
+    - jsonPath: .status.sourceHost.name
+      name: Source
+      type: string
+    - jsonPath: .status.targetHost.name
+      name: Target
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Succeeded")].status
+      name: Succeeded
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Failed")].reason
+      name: Failed
+      type: string
+    - jsonPath: .spec.targetHost.name
+      name: DesiredTarget
+      priority: 1
+      type: string
+    - jsonPath: .status.conditions[?(@.type=="Waiting")].reason
+      name: Waiting
+      priority: 1
+      type: string
+    - jsonPath: .status.nova.status
+      name: NovaState
+      priority: 1
+      type: string
+    - jsonPath: .metadata.labels.cobaltcore\.cloud/origin
+      name: Origin
+      priority: 1
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          VirtualMachineMigration requests and tracks a single Nova migration of a
+          VirtualMachine. Only one migration per VirtualMachine is processed at a time;
+          further migrations wait until all older ones have reached a terminal state.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              VMMSpec defines the desired migration of a VirtualMachine. It is immutable:
+              a different migration requires a new resource.
+            properties:
+              live:
+                description: Live holds options that only apply to live migrations.
+                properties:
+                  blockMigration:
+                    description: |-
+                      BlockMigration selects whether local disks are copied to the target host.
+                      If unset, Nova decides based on the storage setup ("auto").
+                    type: boolean
+                type: object
+              ownership:
+                description: |-
+                  Ownership identifies the OpenStack project, user, and domain that
+                  requested this migration. It is recorded for auditing only; Nova calls
+                  are made by the operator's technical user. Empty for adopted migrations.
+                properties:
+                  domain:
+                    description: Domain is the OpenStack domain UUID that owns the
+                      project, when known.
+                    type: string
+                  project:
+                    description: Project is the OpenStack project (tenant) UUID.
+                    type: string
+                  user:
+                    description: User is the OpenStack user UUID that created the
+                      VM.
+                    type: string
+                required:
+                - project
+                type: object
+              targetHost:
+                description: |-
+                  TargetHost is the desired destination host. Its name is passed to Nova as
+                  the compute host. If unset, the Nova scheduler selects the host.
+                properties:
+                  apiVersion:
+                    description: API version of the referent.
+                    type: string
+                  fieldPath:
+                    description: |-
+                      If referring to a piece of an object instead of an entire object, this string
+                      should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                      For example, if the object reference is to a container within a pod, this would take on a value like:
+                      "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                      the event) or if no container name is specified "spec.containers[2]" (container with
+                      index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                      referencing a part of an object.
+                    type: string
+                  kind:
+                    description: |-
+                      Kind of the referent.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                    type: string
+                  name:
+                    description: |-
+                      Name of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                    type: string
+                  resourceVersion:
+                    description: |-
+                      Specific resourceVersion to which this reference is made, if any.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                    type: string
+                  uid:
+                    description: |-
+                      UID of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              type:
+                description: Type is the kind of migration to perform.
+                enum:
+                - Live
+                - Cold
+                - Evacuate
+                type: string
+              virtualMachineName:
+                description: |-
+                  VirtualMachineName is the name of the VirtualMachine to migrate, which is
+                  its Nova instance uuid.
+                pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+                type: string
+            required:
+            - type
+            - virtualMachineName
+            type: object
+            x-kubernetes-validations:
+            - message: spec is immutable
+              rule: self == oldSelf
+            - message: live options are only allowed for live migrations
+              rule: '!has(self.live) || self.type == ''Live'''
+          status:
+            description: |-
+              VMMStatus defines the observed state of a VirtualMachineMigration. Together
+              with the conditions it holds everything needed to resume tracking the
+              migration after an operator restart.
+            properties:
+              completionTime:
+                description: CompletionTime is the time the migration reached a terminal
+                  state.
+                format: date-time
+                type: string
+              conditions:
+                description: |-
+                  Conditions are exclusively reconciled and owned by the vm operator and
+                  model the migration's lifecycle. If no conditions are set, the operator
+                  has not yet processed the migration.
+                items:
+                  description: Condition contains details for one aspect of the current
+                    state of this API Resource.
+                  properties:
+                    lastTransitionTime:
+                      description: |-
+                        lastTransitionTime is the last time the condition transitioned from one status to another.
+                        This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.
+                      format: date-time
+                      type: string
+                    message:
+                      description: |-
+                        message is a human readable message indicating details about the transition.
+                        This may be an empty string.
+                      maxLength: 32768
+                      type: string
+                    observedGeneration:
+                      description: |-
+                        observedGeneration represents the .metadata.generation that the condition was set based upon.
+                        For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date
+                        with respect to the current state of the instance.
+                      format: int64
+                      minimum: 0
+                      type: integer
+                    reason:
+                      description: |-
+                        reason contains a programmatic identifier indicating the reason for the condition's last transition.
+                        Producers of specific condition types may define expected values and meanings for this field,
+                        and whether the values are considered a guaranteed API.
+                        The value should be a CamelCase string.
+                        This field may not be empty.
+                      maxLength: 1024
+                      minLength: 1
+                      pattern: ^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$
+                      type: string
+                    status:
+                      description: status of the condition, one of True, False, Unknown.
+                      enum:
+                      - "True"
+                      - "False"
+                      - Unknown
+                      type: string
+                    type:
+                      description: type of condition in CamelCase or in foo.example.com/CamelCase.
+                      maxLength: 316
+                      pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$
+                      type: string
+                  required:
+                  - lastTransitionTime
+                  - message
+                  - reason
+                  - status
+                  - type
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - type
+                x-kubernetes-list-type: map
+              deletionTime:
+                description: |-
+                  DeletionTime is the time at which the garbage collector will prune this
+                  terminal migration.
+                format: date-time
+                type: string
+              nova:
+                description: Nova holds the last known state of the Nova migration
+                  record.
+                properties:
+                  destCompute:
+                    description: DestCompute is the Nova compute host the migration
+                      moves to.
+                    type: string
+                  destNode:
+                    description: DestNode is the Nova compute node the migration moves
+                      to.
+                    type: string
+                  id:
+                    description: ID is the Nova migration id.
+                    format: int64
+                    type: integer
+                  lastSyncTime:
+                    description: LastSyncTime is the timestamp of the last successful
+                      sync from Nova.
+                    format: date-time
+                    type: string
+                  migrationType:
+                    description: |-
+                      MigrationType is the Nova migration type (live-migration, migration,
+                      evacuation).
+                    type: string
+                  sourceCompute:
+                    description: SourceCompute is the Nova compute host the migration
+                      started from.
+                    type: string
+                  sourceNode:
+                    description: SourceNode is the Nova compute node the migration
+                      started from.
+                    type: string
+                  status:
+                    description: |-
+                      Status is the Nova migration status (e.g. queued, running, completed,
+                      finished, confirmed, done, error, failed).
+                    type: string
+                  uuid:
+                    description: UUID is the Nova migration uuid.
+                    type: string
+                type: object
+              sourceHost:
+                description: SourceHost is the host the VM ran on when the migration
+                  was initiated.
+                properties:
+                  apiVersion:
+                    description: API version of the referent.
+                    type: string
+                  fieldPath:
+                    description: |-
+                      If referring to a piece of an object instead of an entire object, this string
+                      should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                      For example, if the object reference is to a container within a pod, this would take on a value like:
+                      "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                      the event) or if no container name is specified "spec.containers[2]" (container with
+                      index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                      referencing a part of an object.
+                    type: string
+                  kind:
+                    description: |-
+                      Kind of the referent.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                    type: string
+                  name:
+                    description: |-
+                      Name of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                    type: string
+                  resourceVersion:
+                    description: |-
+                      Specific resourceVersion to which this reference is made, if any.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                    type: string
+                  uid:
+                    description: |-
+                      UID of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+              startTime:
+                description: |-
+                  StartTime is the time the migration was requested from Nova, or the Nova
+                  creation time of an adopted migration. It anchors the lookup of the Nova
+                  migration record and the timeout.
+                format: date-time
+                type: string
+              targetHost:
+                description: TargetHost is the host Nova moved the VM to, once known.
+                properties:
+                  apiVersion:
+                    description: API version of the referent.
+                    type: string
+                  fieldPath:
+                    description: |-
+                      If referring to a piece of an object instead of an entire object, this string
+                      should contain a valid JSON/Go field access statement, such as desiredState.manifest.containers[2].
+                      For example, if the object reference is to a container within a pod, this would take on a value like:
+                      "spec.containers{name}" (where "name" refers to the name of the container that triggered
+                      the event) or if no container name is specified "spec.containers[2]" (container with
+                      index 2 in this pod). This syntax is chosen only to have some well-defined way of
+                      referencing a part of an object.
+                    type: string
+                  kind:
+                    description: |-
+                      Kind of the referent.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+                    type: string
+                  name:
+                    description: |-
+                      Name of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                    type: string
+                  namespace:
+                    description: |-
+                      Namespace of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
+                    type: string
+                  resourceVersion:
+                    description: |-
+                      Specific resourceVersion to which this reference is made, if any.
+                      More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#concurrency-control-and-consistency
+                    type: string
+                  uid:
+                    description: |-
+                      UID of the referent.
+                      More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids
+                    type: string
+                type: object
+                x-kubernetes-map-type: atomic
+            type: object
+        required:
+        - spec
+        type: object
+    selectableFields:
+    - jsonPath: .spec.virtualMachineName
+    - jsonPath: .spec.type
+    served: true
+    storage: true
+    subresources:
+      status: {}

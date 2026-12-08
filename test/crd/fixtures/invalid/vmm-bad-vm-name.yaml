@@ -1,0 +1,11 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+# spec.virtualMachineName is not a uuid. Must be rejected.
+apiVersion: cobaltcore.cloud/v1alpha1
+kind: VirtualMachineMigration
+metadata:
+  name: vmm-bad-vm-name
+spec:
+  virtualMachineName: my-vm
+  type: Live
