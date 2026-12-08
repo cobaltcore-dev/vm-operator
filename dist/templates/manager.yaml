@@ -81,6 +81,15 @@ spec:
             {{- with .Values.migrations.timeout }}
             - --vmm-timeout={{ . }}
             {{- end }}
+            {{- with .Values.migrations.syncInterval }}
+            - --vmm-sync-interval={{ . }}
+            {{- end }}
+            {{- with .Values.migrations.succeededTTL }}
+            - --vmm-succeeded-ttl={{ . }}
+            {{- end }}
+            {{- with .Values.migrations.failedTTL }}
+            - --vmm-failed-ttl={{ . }}
+            {{- end }}
             {{- end }}
           ports:
             - name: metrics
