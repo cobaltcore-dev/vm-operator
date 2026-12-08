@@ -76,6 +76,7 @@ type Metrics struct {
 	migrationResultTotal    *prometheus.CounterVec
 	migrationAdoptTotal     *prometheus.CounterVec
 	migrationSyncDuration   *prometheus.HistogramVec
+	migrationPruneTotal     *prometheus.CounterVec
 }
 
 // Compile-time assertion that *Metrics is a Collector.
@@ -145,6 +146,10 @@ func NewMetrics() *Metrics {
 			Help:    "Duration of a Nova migration sync loop iteration in seconds, by result.",
 			Buckets: []float64{0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60},
 		}, []string{"result"}),
+		migrationPruneTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: metricPrefix + "migration_prune_total",
+			Help: "Total number of VirtualMachineMigration prunes by the migration garbage collector, by outcome.",
+		}, []string{"outcome"}),
 	}
 }
 
@@ -157,7 +162,7 @@ func (m *Metrics) collectors() []prometheus.Collector {
 		m.apiRequestsTotal, m.apiRequestDuration,
 		m.pruneTotal,
 		m.migrationReconcileTotal, m.migrationResultTotal, m.migrationAdoptTotal,
-		m.migrationSyncDuration,
+		m.migrationSyncDuration, m.migrationPruneTotal,
 	}
 }
 
@@ -258,6 +263,14 @@ func (m *Metrics) observeMigrationSync(result string, start time.Time) {
 		return
 	}
 	m.migrationSyncDuration.WithLabelValues(result).Observe(time.Since(start).Seconds())
+}
+
+// recordMigrationPrune counts a prune attempt by the migration garbage collector.
+func (m *Metrics) recordMigrationPrune(outcome string) {
+	if m == nil {
+		return
+	}
+	m.migrationPruneTotal.WithLabelValues(outcome).Inc()
 }
 
 // meteredOpenStackClient wraps an OpenStackClient and records request count,

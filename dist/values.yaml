@@ -141,6 +141,9 @@ migrations:
   # How often Nova migrations are listed to adopt the ones started outside the
   # operator. Rendered as --vmm-sync-interval.
   syncInterval: 60s
+  # How often the migration garbage collector re-enqueues terminal migrations.
+  # Rendered as --vmm-gc-interval.
+  gcInterval: 600s
   # How long succeeded and failed migrations are retained. Finished Nova
   # migrations started outside the operator are adopted within this window.
   # Rendered as --vmm-succeeded-ttl and --vmm-failed-ttl.

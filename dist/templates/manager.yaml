@@ -84,6 +84,9 @@ spec:
             {{- with .Values.migrations.syncInterval }}
             - --vmm-sync-interval={{ . }}
             {{- end }}
+            {{- with .Values.migrations.gcInterval }}
+            - --vmm-gc-interval={{ . }}
+            {{- end }}
             {{- with .Values.migrations.succeededTTL }}
             - --vmm-succeeded-ttl={{ . }}
             {{- end }}
