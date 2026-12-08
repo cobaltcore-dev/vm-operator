@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/flavors"
+	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/migrations"
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/servers"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -35,6 +36,12 @@ const (
 	apiMethodFetchServer  = "fetch_server"
 	apiMethodFetchFlavor  = "fetch_flavor"
 	apiMethodFetchFlavors = "fetch_flavors"
+
+	apiMethodLiveMigrateServer = "live_migrate_server"
+	apiMethodMigrateServer     = "migrate_server"
+	apiMethodEvacuateServer    = "evacuate_server"
+	apiMethodConfirmResize     = "confirm_resize"
+	apiMethodListMigrations    = "list_migrations"
 
 	apiOutcomeSuccess  = "success"
 	apiOutcomeNotFound = "notfound" // FetchServer: Nova has no such server
@@ -265,4 +272,45 @@ func (c *meteredOpenStackClient) FetchFlavors(ctx context.Context) (map[string]*
 	}
 	c.metrics.observeAPIRequest(apiMethodFetchFlavors, outcome, start)
 	return out, err
+}
+
+// observeAction records a call that only returns an error.
+func (c *meteredOpenStackClient) observeAction(method string, start time.Time, err error) error {
+	outcome := apiOutcomeSuccess
+	if err != nil {
+		outcome = apiOutcomeError
+	}
+	c.metrics.observeAPIRequest(method, outcome, start)
+	return err
+}
+
+// LiveMigrateServer records the live migration request around the delegate.
+func (c *meteredOpenStackClient) LiveMigrateServer(ctx context.Context, uuid string, host *string, blockMigration *bool) error {
+	start := time.Now()
+	return c.observeAction(apiMethodLiveMigrateServer, start, c.delegate.LiveMigrateServer(ctx, uuid, host, blockMigration))
+}
+
+// MigrateServer records the cold migration request around the delegate.
+func (c *meteredOpenStackClient) MigrateServer(ctx context.Context, uuid string, host *string) error {
+	start := time.Now()
+	return c.observeAction(apiMethodMigrateServer, start, c.delegate.MigrateServer(ctx, uuid, host))
+}
+
+// EvacuateServer records the evacuation request around the delegate.
+func (c *meteredOpenStackClient) EvacuateServer(ctx context.Context, uuid string, host *string) error {
+	start := time.Now()
+	return c.observeAction(apiMethodEvacuateServer, start, c.delegate.EvacuateServer(ctx, uuid, host))
+}
+
+// ConfirmResize records the resize confirmation around the delegate.
+func (c *meteredOpenStackClient) ConfirmResize(ctx context.Context, uuid string) error {
+	start := time.Now()
+	return c.observeAction(apiMethodConfirmResize, start, c.delegate.ConfirmResize(ctx, uuid))
+}
+
+// ListMigrations records the migration listing around the delegate.
+func (c *meteredOpenStackClient) ListMigrations(ctx context.Context, opts migrations.ListOpts) ([]migrations.Migration, error) {
+	start := time.Now()
+	out, err := c.delegate.ListMigrations(ctx, opts)
+	return out, c.observeAction(apiMethodListMigrations, start, err)
 }
