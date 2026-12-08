@@ -77,3 +77,60 @@ func (VirtualMachineRouter) ExtractClusterSelector(obj any) (string, error) {
 	}
 	return vmAZ, nil
 }
+
+// VirtualMachineMigrationRouter routes VirtualMachineMigration writes to the
+// cluster whose "availabilityZone" label matches the migration's LabelAZ
+// label, which the vm operator copies from the migrated VirtualMachine.
+//
+// It implements multicluster.ResourceRouter.
+type VirtualMachineMigrationRouter struct{}
+
+var _ multicluster.ResourceRouter = VirtualMachineMigrationRouter{}
+
+// asVirtualMachineMigration normalizes the pointer and value forms of a
+// VirtualMachineMigration.
+func asVirtualMachineMigration(obj any) (*v1alpha1.VirtualMachineMigration, error) {
+	switch v := obj.(type) {
+	case *v1alpha1.VirtualMachineMigration:
+		if v == nil {
+			return nil, errors.New("object is nil")
+		}
+		return v, nil
+	case v1alpha1.VirtualMachineMigration:
+		return &v, nil
+	default:
+		return nil, errors.New("object is not a VirtualMachineMigration")
+	}
+}
+
+// migrationAvailabilityZone returns the migration's availability zone label.
+func migrationAvailabilityZone(obj any) (string, error) {
+	vmm, err := asVirtualMachineMigration(obj)
+	if err != nil {
+		return "", err
+	}
+	az := vmm.Labels[v1alpha1.LabelAZ]
+	if az == "" {
+		return "", errors.New("virtual machine migration does not have an availability zone label")
+	}
+	return az, nil
+}
+
+// Match reports whether the migration belongs to the cluster described by labels.
+func (VirtualMachineMigrationRouter) Match(obj any, labels map[string]string) (bool, error) {
+	az, err := migrationAvailabilityZone(obj)
+	if err != nil {
+		return false, err
+	}
+	clusterAZ, ok := labels[clusterLabelAvailabilityZone]
+	if !ok {
+		return false, errors.New("cluster does not have availabilityZone label")
+	}
+	return az == clusterAZ, nil
+}
+
+// ExtractClusterSelector returns the migration's availability zone, used to
+// enrich error messages when no cluster matches.
+func (VirtualMachineMigrationRouter) ExtractClusterSelector(obj any) (string, error) {
+	return migrationAvailabilityZone(obj)
+}

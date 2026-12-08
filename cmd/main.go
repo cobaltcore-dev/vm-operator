@@ -53,6 +53,8 @@ func main() {
 	var novaGCInterval time.Duration
 	var novaOrphanTTL time.Duration
 	var novaDeletionTTL time.Duration
+	var vmmPollInterval time.Duration
+	var vmmTimeout time.Duration
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":2112",
 		"The address the metrics endpoint binds to.")
@@ -76,6 +78,10 @@ func main() {
 	flag.DurationVar(&novaDeletionTTL, "nova-deletion-ttl", nova.DefaultDeletionTTL,
 		"Grace window between the garbage collector marking a VM for deletion (Nova "+
 			"reported the server DELETED) and actually deleting it.")
+	flag.DurationVar(&vmmPollInterval, "vmm-poll-interval", nova.DefaultMigrationPollInterval,
+		"How often active VirtualMachineMigrations are re-evaluated against Nova.")
+	flag.DurationVar(&vmmTimeout, "vmm-timeout", nova.DefaultMigrationTimeout,
+		"How long a VirtualMachineMigration may take (measured from its start) before it is marked failed.")
 
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
@@ -122,6 +128,7 @@ func main() {
 		Version: v1alpha1.GroupVersion.Version,
 		Kind:    "VirtualMachine",
 	}
+	vmmGVK := v1alpha1.GroupVersion.WithKind("VirtualMachineMigration")
 	multiclusterMonitor := mcl.NewMonitor("vm_operator_")
 	multiclusterClient := &mcl.Client{
 		HomeCluster:    homeCluster,
@@ -129,7 +136,8 @@ func main() {
 		HomeScheme:     scheme,
 		Monitor:        multiclusterMonitor,
 		ResourceRouters: map[schema.GroupVersionKind]mcl.ResourceRouter{
-			vmGVK: vmopmcl.VirtualMachineRouter{},
+			vmGVK:  vmopmcl.VirtualMachineRouter{},
+			vmmGVK: vmopmcl.VirtualMachineMigrationRouter{},
 		},
 	}
 	multiclusterConfig, err := config.Load[mcl.ClientConfig](multiclusterConfigPath)
@@ -208,6 +216,27 @@ func main() {
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "nova-garbagecollector")
 			os.Exit(1)
+		}
+
+		// Migrations need both the VirtualMachineMigration kind and its list to
+		// be served by the multicluster client; older configs may lack them.
+		_, vmmErr := multiclusterClient.ClustersForGVK(vmmGVK)
+		_, vmmListErr := multiclusterClient.ClustersForGVK(v1alpha1.GroupVersion.WithKind("VirtualMachineMigrationList"))
+		if err := errors.Join(vmmErr, vmmListErr); err != nil {
+			setupLog.Info("VirtualMachineMigration is not configured in the multicluster client, migrations disabled",
+				"reason", err.Error())
+		} else {
+			if err := (&nova.MigrationController{
+				Client:       multiclusterClient,
+				Scheme:       mgr.GetScheme(),
+				OpenStack:    meteredOpenstackClient,
+				PollInterval: vmmPollInterval,
+				Timeout:      vmmTimeout,
+				Metrics:      novaMetrics,
+			}).SetupWithManager(mgr); err != nil {
+				setupLog.Error(err, "unable to create controller", "controller", "nova-migration")
+				os.Exit(1)
+			}
 		}
 	}
 
