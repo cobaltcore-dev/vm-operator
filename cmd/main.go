@@ -56,6 +56,7 @@ func main() {
 	var vmmPollInterval time.Duration
 	var vmmTimeout time.Duration
 	var vmmSyncInterval time.Duration
+	var vmmGCInterval time.Duration
 	var vmmSucceededTTL time.Duration
 	var vmmFailedTTL time.Duration
 
@@ -91,6 +92,8 @@ func main() {
 		"How long a succeeded VirtualMachineMigration is retained; succeeded Nova migrations are adopted within this window.")
 	flag.DurationVar(&vmmFailedTTL, "vmm-failed-ttl", nova.DefaultMigrationFailedTTL,
 		"How long a failed VirtualMachineMigration is retained; failed Nova migrations are adopted within this window.")
+	flag.DurationVar(&vmmGCInterval, "vmm-gc-interval", nova.DefaultGCInterval,
+		"How often the migration garbage collector re-enqueues all terminal VirtualMachineMigrations.")
 
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
@@ -258,6 +261,17 @@ func main() {
 				Sync:         migrationSync,
 			}).SetupWithManager(mgr); err != nil {
 				setupLog.Error(err, "unable to create controller", "controller", "nova-migration")
+				os.Exit(1)
+			}
+			if err := (&nova.MigrationGarbageCollector{
+				Client:       multiclusterClient,
+				Scheme:       mgr.GetScheme(),
+				SucceededTTL: vmmSucceededTTL,
+				FailedTTL:    vmmFailedTTL,
+				Interval:     vmmGCInterval,
+				Metrics:      novaMetrics,
+			}).SetupWithManager(mgr); err != nil {
+				setupLog.Error(err, "unable to create controller", "controller", "nova-migration-garbagecollector")
 				os.Exit(1)
 			}
 		}
