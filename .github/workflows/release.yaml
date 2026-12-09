@@ -29,7 +29,7 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Compare tag, Chart.yaml version and appVersion
         id: check
@@ -69,7 +69,7 @@ jobs:
     env:
       VERSION: ${{ needs.verify-versions.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # ghcr.io paths must be lowercase; the owner may contain uppercase.
       - name: Compute image reference
@@ -80,14 +80,14 @@ jobs:
           echo "IMAGE=${REGISTRY}/${REPO_LC}" >> "$GITHUB_ENV"
 
       - name: Log in to ghcr.io
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       # helm push has no --no-overwrite and neither does the registry, so we
       # refuse to clobber an image that already exists for this version.
@@ -101,7 +101,7 @@ jobs:
           echo "${IMAGE}:${VERSION} not found on ${REGISTRY} — safe to push"
 
       - name: Build and push image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: true
@@ -115,10 +115,10 @@ jobs:
     env:
       CHART_VERSION: ${{ needs.verify-versions.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Helm
-        uses: azure/setup-helm@v4
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
 
       - name: Compute OCI repository
         run: |
@@ -161,6 +161,6 @@ jobs:
         run: helm push "${CHART_PACKAGE}" "${OCI_REPO}"
 
       - name: Create GitHub release and attach chart package
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: ${{ env.CHART_PACKAGE }}
