@@ -161,6 +161,14 @@ jobs:
         run: helm push "${CHART_PACKAGE}" "${OCI_REPO}"
 
       - name: Create GitHub release and attach chart package
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          files: ${{ env.CHART_PACKAGE }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Re-runs reuse an existing release and replace the asset instead of failing.
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "${CHART_PACKAGE}" --clobber
+          else
+            gh release create "${GITHUB_REF_NAME}" "${CHART_PACKAGE}" \
+              --verify-tag --title "${GITHUB_REF_NAME}" --notes ""
+          fi
