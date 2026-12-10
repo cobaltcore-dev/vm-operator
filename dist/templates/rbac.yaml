@@ -34,6 +34,27 @@ rules:
       - virtualmachines/finalizers
     verbs:
       - update
+  # Reconcile on the VirtualMachineMigration CRD.
+  - apiGroups:
+      - cobaltcore.cloud
+    resources:
+      - virtualmachinemigrations
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - cobaltcore.cloud
+    resources:
+      - virtualmachinemigrations/status
+    verbs:
+      - get
+      - update
+      - patch
   # Leader election.
   - apiGroups:
       - coordination.k8s.io

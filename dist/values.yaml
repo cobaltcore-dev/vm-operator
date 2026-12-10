@@ -81,6 +81,8 @@ multicluster:
         gvks:
           - cobaltcore.cloud/v1alpha1/VirtualMachine
           - cobaltcore.cloud/v1alpha1/VirtualMachineList
+          - cobaltcore.cloud/v1alpha1/VirtualMachineMigration
+          - cobaltcore.cloud/v1alpha1/VirtualMachineMigrationList
       # Resources managed in remote clusters. Each remote apiserver must accept
       # the manager ServiceAccount's tokens (see structured auth). VirtualMachine
       # writes are routed to the remote whose labels.availabilityZone matches the
@@ -95,6 +97,8 @@ multicluster:
       #     gvks:
       #       - cobaltcore.cloud/v1alpha1/VirtualMachine
       #       - cobaltcore.cloud/v1alpha1/VirtualMachineList
+      #       - cobaltcore.cloud/v1alpha1/VirtualMachineMigration
+      #       - cobaltcore.cloud/v1alpha1/VirtualMachineMigrationList
       #     labels:
       #       availabilityZone: qa-de-1a
       remotes: []
@@ -123,6 +127,17 @@ nova:
   # server live again within this window, the deletion is cancelled. Rendered as
   # the --nova-deletion-ttl flag.
   deletionTTL: 1h
+
+# [Migrations]: tuning for the VirtualMachineMigration controllers. They run
+# when `openstack.enabled` is true and the multicluster config serves the
+# VirtualMachineMigration kinds (see multicluster.config above).
+migrations:
+  # How often active migrations are re-evaluated against Nova.
+  # Rendered as the --vmm-poll-interval flag.
+  pollInterval: 10s
+  # How long a migration may take, measured from its start, before it is
+  # marked failed. Nova is not told to abort it. Rendered as --vmm-timeout.
+  timeout: 2h
 
 # [OpenStack]: credentials and endpoint for the Nova sync controller. The whole
 # `config` block below is rendered into a Kubernetes Secret and mounted into the
