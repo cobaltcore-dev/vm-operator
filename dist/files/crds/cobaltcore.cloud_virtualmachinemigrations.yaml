@@ -35,12 +35,11 @@ spec:
     - jsonPath: .status.conditions[?(@.type=="Failed")].reason
       name: Failed
       type: string
+    - jsonPath: .status.conditions[?(@.type=="Skipped")].reason
+      name: Skipped
+      type: string
     - jsonPath: .spec.targetHost.name
       name: DesiredTarget
-      priority: 1
-      type: string
-    - jsonPath: .status.conditions[?(@.type=="Waiting")].reason
-      name: Waiting
       priority: 1
       type: string
     - jsonPath: .status.nova.status
@@ -59,8 +58,8 @@ spec:
       openAPIV3Schema:
         description: |-
           VirtualMachineMigration requests and tracks a single Nova migration of a
-          VirtualMachine. Only one migration per VirtualMachine is processed at a time;
-          further migrations wait until all older ones have reached a terminal state.
+          VirtualMachine. Only one migration per VirtualMachine runs at a time: a
+          migration requested while another one is ongoing is skipped.
         properties:
           apiVersion:
             description: |-

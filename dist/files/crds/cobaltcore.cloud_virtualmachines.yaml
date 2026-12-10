@@ -29,6 +29,9 @@ spec:
     - jsonPath: .status.host.name
       name: ActualHost
       type: string
+    - jsonPath: .status.conditions[?(@.type=="Migrating")].reason
+      name: Migrating
+      type: string
     - jsonPath: .status.nova.host
       name: NovaHost
       priority: 1

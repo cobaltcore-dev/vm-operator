@@ -44,16 +44,10 @@ const (
 //
 // The lifecycle of a migration is modelled exclusively through conditions so
 // that states can be added or retired without changing the schema. A migration
-// is terminal once either Succeeded or Failed is True.
+// is terminal once Succeeded, Failed or Skipped is True.
 type VMMConditionType = string
 
 const (
-	// VMMConditionTypeWaiting indicates if the migration is held back because
-	// another migration of the same VM is being processed or is older.
-	// - status=True: the migration is queued, see reason and message.
-	// - status=False: the migration was admitted for processing.
-	VMMConditionTypeWaiting VMMConditionType = "Waiting"
-
 	// VMMConditionTypeInitiated indicates if Nova has been asked to perform the
 	// migration.
 	// - status=Unknown: the request is about to be or has been sent, but Nova has
@@ -77,20 +71,15 @@ const (
 	// failed, see reason and message.
 	VMMConditionTypeFailed VMMConditionType = "Failed"
 
+	// VMMConditionTypeSkipped is a terminal condition set when the migration was
+	// never requested from Nova because another migration of the same VM is
+	// already ongoing, either as another migration resource or only in Nova.
+	// Skipped migrations do not contribute to the VirtualMachine's state; the
+	// ongoing migration stays authoritative for it.
+	VMMConditionTypeSkipped VMMConditionType = "Skipped"
+
 	// The NovaSynced condition (ConditionTypeNovaSynced) is also used on
 	// migrations, with the same meaning as on VirtualMachines.
-)
-
-// Reasons for VMMConditionTypeWaiting.
-const (
-	// VMMConditionReasonWaitingQueued is set when another migration of the same
-	// VM is in progress or older.
-	VMMConditionReasonWaitingQueued = "Queued"
-	// VMMConditionReasonWaitingVMBusy is set when Nova reports a task on the VM
-	// that is not tracked by a migration resource.
-	VMMConditionReasonWaitingVMBusy = "VMBusy"
-	// VMMConditionReasonWaitingAdmitted is set when the migration was admitted.
-	VMMConditionReasonWaitingAdmitted = "Admitted"
 )
 
 // Reasons for VMMConditionTypeInitiated.
@@ -145,6 +134,16 @@ const (
 	// VMMConditionReasonFailedCancelled is set when Nova reports the migration
 	// as cancelled or reverted.
 	VMMConditionReasonFailedCancelled = "Cancelled"
+)
+
+// Reasons for VMMConditionTypeSkipped.
+const (
+	// VMMConditionReasonSkippedAlreadyMigrating is set when another migration
+	// of the VM is ongoing, as a migration resource or only in Nova.
+	VMMConditionReasonSkippedAlreadyMigrating = "AlreadyMigrating"
+	// VMMConditionReasonSkippedVMBusy is set when Nova reports another task on
+	// the VM that is not a migration, e.g. a resize.
+	VMMConditionReasonSkippedVMBusy = "VMBusy"
 )
 
 // LiveMigrationOptions tunes a live migration.
@@ -282,16 +281,16 @@ type NovaMigrationStatus struct {
 // +kubebuilder:printcolumn:JSONPath=".status.targetHost.name",name="Target",type="string"
 // +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"Succeeded\")].status",name="Succeeded",type="string"
 // +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"Failed\")].reason",name="Failed",type="string"
+// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"Skipped\")].reason",name="Skipped",type="string"
 // Wide-only columns (priority=1).
 // +kubebuilder:printcolumn:JSONPath=".spec.targetHost.name",name="DesiredTarget",type="string",priority=1
-// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"Waiting\")].reason",name="Waiting",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".status.nova.status",name="NovaState",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".metadata.labels.cobaltcore\\.cloud/origin",name="Origin",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".metadata.creationTimestamp",name="Age",type="date"
 
 // VirtualMachineMigration requests and tracks a single Nova migration of a
-// VirtualMachine. Only one migration per VirtualMachine is processed at a time;
-// further migrations wait until all older ones have reached a terminal state.
+// VirtualMachine. Only one migration per VirtualMachine runs at a time: a
+// migration requested while another one is ongoing is skipped.
 type VirtualMachineMigration struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -301,10 +300,11 @@ type VirtualMachineMigration struct {
 	Status VMMStatus `json:"status,omitempty"`
 }
 
-// IsTerminal reports whether the migration has succeeded or failed.
+// IsTerminal reports whether the migration has succeeded, failed or was skipped.
 func (m *VirtualMachineMigration) IsTerminal() bool {
 	return meta.IsStatusConditionTrue(m.Status.Conditions, VMMConditionTypeSucceeded) ||
-		meta.IsStatusConditionTrue(m.Status.Conditions, VMMConditionTypeFailed)
+		meta.IsStatusConditionTrue(m.Status.Conditions, VMMConditionTypeFailed) ||
+		meta.IsStatusConditionTrue(m.Status.Conditions, VMMConditionTypeSkipped)
 }
 
 // +kubebuilder:object:root=true

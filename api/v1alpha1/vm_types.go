@@ -133,6 +133,15 @@ const (
 	// ConditionReasonMigratingColdInProgress is set when the VM is being
 	// cold migrated.
 	ConditionReasonMigratingColdInProgress = "ColdInProgress"
+	// ConditionReasonMigratingEvacuateInProgress is set when the VM is being
+	// evacuated from its host.
+	ConditionReasonMigratingEvacuateInProgress = "EvacuateInProgress"
+	// ConditionReasonMigratingCompleted is set when the most recent migration
+	// of the VM has completed successfully.
+	ConditionReasonMigratingCompleted = "Completed"
+	// ConditionReasonMigratingNotMigrating is set when the VM is not migrating
+	// and no outcome of a previous migration is known.
+	ConditionReasonMigratingNotMigrating = "NotMigrating"
 	// ConditionReasonMigratingNovaError is set when the VM migration has
 	// failed due to a Nova error.
 	ConditionReasonMigratingNovaError = "NovaError"
@@ -471,6 +480,7 @@ type LibvirtHostInfo struct{}
 // +kubebuilder:printcolumn:JSONPath=".spec.resources.cpu",name="CPU",type="string"
 // +kubebuilder:printcolumn:JSONPath=".spec.resources.memory",name="Memory",type="string"
 // +kubebuilder:printcolumn:JSONPath=".status.host.name",name="ActualHost",type="string"
+// +kubebuilder:printcolumn:JSONPath=".status.conditions[?(@.type==\"Migrating\")].reason",name="Migrating",type="string"
 // Wide-only columns (priority=1).
 // +kubebuilder:printcolumn:JSONPath=".status.nova.host",name="NovaHost",type="string",priority=1
 // +kubebuilder:printcolumn:JSONPath=".status.nova.status",name="NovaState",type="string",priority=1
