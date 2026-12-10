@@ -206,13 +206,21 @@ func main() {
 		// the gophercloud client stays metrics-free.
 		meteredOpenstackClient := nova.NewMeteredOpenStackClient(openstackClient, novaMetrics)
 
+		// Migrations need both the VirtualMachineMigration kind and its list to
+		// be served by the multicluster client; older configs may lack them.
+		_, vmmErr := multiclusterClient.ClustersForGVK(vmmGVK)
+		_, vmmListErr := multiclusterClient.ClustersForGVK(v1alpha1.GroupVersion.WithKind("VirtualMachineMigrationList"))
+		vmmConfigErr := errors.Join(vmmErr, vmmListErr)
+		migrationsEnabled := vmmConfigErr == nil
+
 		if err := (&nova.Controller{
-			Client:    multiclusterClient,
-			Scheme:    mgr.GetScheme(),
-			OpenStack: meteredOpenstackClient,
-			Region:    openstackConfig.Region,
-			Interval:  novaSyncInterval,
-			Metrics:   novaMetrics,
+			Client:          multiclusterClient,
+			Scheme:          mgr.GetScheme(),
+			OpenStack:       meteredOpenstackClient,
+			Region:          openstackConfig.Region,
+			Interval:        novaSyncInterval,
+			Metrics:         novaMetrics,
+			WatchMigrations: migrationsEnabled,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "unable to create controller", "controller", "nova")
 			os.Exit(1)
@@ -230,13 +238,9 @@ func main() {
 			os.Exit(1)
 		}
 
-		// Migrations need both the VirtualMachineMigration kind and its list to
-		// be served by the multicluster client; older configs may lack them.
-		_, vmmErr := multiclusterClient.ClustersForGVK(vmmGVK)
-		_, vmmListErr := multiclusterClient.ClustersForGVK(v1alpha1.GroupVersion.WithKind("VirtualMachineMigrationList"))
-		if err := errors.Join(vmmErr, vmmListErr); err != nil {
+		if !migrationsEnabled {
 			setupLog.Info("VirtualMachineMigration is not configured in the multicluster client, migrations disabled",
-				"reason", err.Error())
+				"reason", vmmConfigErr.Error())
 		} else {
 			migrationSync := &nova.MigrationSync{
 				Client:       multiclusterClient,

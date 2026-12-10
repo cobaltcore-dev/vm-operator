@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -29,6 +30,8 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	v1alpha1 "github.com/cobaltcore-dev/vm-operator/api/v1alpha1"
 )
@@ -839,19 +842,99 @@ func migrationEventHandler() (h handler.EventHandler, pred predicate.Predicate) 
 	}
 }
 
+// novaServerStatusesMoving are Nova server statuses that indicate a migration
+// or resize of the server.
+var novaServerStatusesMoving = map[string]bool{"MIGRATING": true, "RESIZE": true, "VERIFY_RESIZE": true}
+
+// vmMigrationSignals compares two revisions of a VirtualMachine and reports
+// whether its migrations should be re-evaluated (Nova state or Cortex intent
+// changed) and whether a new migration may have started that no resource
+// tracks yet (Cortex intent changed, or Nova reports the server moving).
+func vmMigrationSignals(oldVM, newVM *v1alpha1.VirtualMachine) (changed, mayHaveStarted bool) {
+	novaStatus := func(vm *v1alpha1.VirtualMachine) (status, host string) {
+		if vm.Status.Nova == nil {
+			return "", ""
+		}
+		return vm.Status.Nova.Status, vm.Status.Nova.Host
+	}
+	intent := func(vm *v1alpha1.VirtualMachine) (string, *metav1.Time) {
+		if vm.Spec.Cortex == nil {
+			return "", nil
+		}
+		return vm.Spec.Cortex.SchedulingIntent, vm.Spec.Cortex.SchedulingTime
+	}
+	oldStatus, oldHost := novaStatus(oldVM)
+	newStatus, newHost := novaStatus(newVM)
+	oldIntent, oldTime := intent(oldVM)
+	newIntent, newTime := intent(newVM)
+
+	intentChanged := oldIntent != newIntent || !oldTime.Equal(newTime)
+	novaChanged := oldStatus != newStatus || oldHost != newHost
+	startedMoving := oldStatus != newStatus && novaServerStatusesMoving[newStatus]
+	return intentChanged || novaChanged, intentChanged || startedMoving
+}
+
+// vmEventHandler reacts to VirtualMachine updates: when the VM's Nova state or
+// Cortex intent changes, its non-terminal migrations are re-evaluated right
+// away (e.g. Nova finished moving the server), and if a new migration may have
+// started outside this API, MigrationSync is asked to adopt it. Only Nova
+// state and Cortex intent are compared, never conditions, so the VM
+// controller's condition writes do not trigger the two controllers in a loop.
+func (c *MigrationController) vmEventHandler() handler.EventHandler {
+	return handler.Funcs{
+		UpdateFunc: func(ctx context.Context, e event.UpdateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			oldVM, ok1 := e.ObjectOld.(*v1alpha1.VirtualMachine)
+			newVM, ok2 := e.ObjectNew.(*v1alpha1.VirtualMachine)
+			if !ok1 || !ok2 {
+				return
+			}
+			changed, mayHaveStarted := vmMigrationSignals(oldVM, newVM)
+			if !changed {
+				return
+			}
+			if mayHaveStarted {
+				c.Sync.TriggerVM(newVM.Name)
+			}
+			all, err := listMigrations(ctx, c.Client)
+			if err != nil {
+				logf.FromContext(ctx).Error(err, "could not enqueue migrations of virtual machine", "vm", newVM.Name)
+				return
+			}
+			for i := range all {
+				if all[i].Spec.VirtualMachineName == newVM.Name && !all[i].IsTerminal() {
+					q.Add(reconcile.Request{NamespacedName: client.ObjectKeyFromObject(&all[i])})
+				}
+			}
+		},
+	}
+}
+
 // watchMigrations returns a controller builder watching VirtualMachineMigrations
 // in every cluster serving them when c is a multicluster client, or in the
 // manager's cluster otherwise.
 func watchMigrations(mgr manager.Manager, c client.Client, h handler.EventHandler, preds ...predicate.Predicate) (*builder.Builder, error) {
-	if mc, ok := c.(*mcl.Client); ok {
-		b, err := mcl.BuildController(mc, mgr).WatchesMulticluster(&v1alpha1.VirtualMachineMigration{}, h, preds...)
-		if err != nil {
-			return nil, err
-		}
-		return b.Builder, nil
+	return watchAcrossClusters(ctrl.NewControllerManagedBy(mgr), c, &v1alpha1.VirtualMachineMigration{}, h, preds...)
+}
+
+// watchAcrossClusters adds a watch on obj to b: in every cluster serving obj
+// when c is a multicluster client, or in the manager's cluster otherwise.
+func watchAcrossClusters(b *builder.Builder, c client.Client, obj client.Object, h handler.EventHandler, preds ...predicate.Predicate) (*builder.Builder, error) {
+	mc, ok := c.(*mcl.Client)
+	if !ok {
+		return b.Watches(obj, h, builder.WithPredicates(preds...)), nil
 	}
-	return ctrl.NewControllerManagedBy(mgr).
-		Watches(&v1alpha1.VirtualMachineMigration{}, h, builder.WithPredicates(preds...)), nil
+	gvk, err := mc.GVKFromHomeScheme(obj)
+	if err != nil {
+		return nil, fmt.Errorf("resolving GVK for %T: %w", obj, err)
+	}
+	clusters, err := mc.ClustersForGVK(gvk)
+	if err != nil {
+		return nil, fmt.Errorf("no clusters configured for GVK %s: %w", gvk, err)
+	}
+	for _, cl := range clusters {
+		b = b.WatchesRawSource(source.Kind(cl.GetCache(), obj, h, preds...))
+	}
+	return b, nil
 }
 
 // SetupWithManager registers the reconciler with a single worker, so admission
@@ -863,6 +946,9 @@ func (c *MigrationController) SetupWithManager(mgr manager.Manager) error {
 	h, pred := migrationEventHandler()
 	b, err := watchMigrations(mgr, c.Client, h, pred)
 	if err != nil {
+		return err
+	}
+	if b, err = watchAcrossClusters(b, c.Client, &v1alpha1.VirtualMachine{}, c.vmEventHandler()); err != nil {
 		return err
 	}
 	return b.
