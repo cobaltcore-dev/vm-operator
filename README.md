@@ -96,7 +96,20 @@ still running and those that finished within their retention, so short
 migrations between two syncs are visible too. Succeeded and skipped migrations
 are pruned after `--vmm-succeeded-ttl`, failed ones after `--vmm-failed-ttl`,
 measured from when Nova finished them. All knobs are exposed under
-`migrations` in the Helm values. The migration controllers run when OpenStack
+`migrations` in the Helm values.
+
+The `Migrating` condition of a `VirtualMachine` (also shown as a column by
+`kubectl get vm`) is derived from its migrations, without asking Nova again:
+`LiveInProgress`, `ColdInProgress` or `EvacuateInProgress` while one runs,
+otherwise `Completed` or `NovaError` for the most recent finished one (kept
+after it is pruned), or `NotMigrating`. Skipped migrations are ignored, so the
+ongoing migration stays authoritative even if it so far only exists in Nova;
+once it is adopted, it reaches the VM. The VM controller re-fetches the server
+from Nova whenever a migration changes state, and the migration controller
+re-evaluates a VM's migrations (and adopts new Nova migrations right away)
+whenever the VM's Nova state or Cortex scheduling intent changes.
+
+The migration controllers run when OpenStack
 is enabled and the multicluster config serves the `VirtualMachineMigration`
 kinds; migrations are routed by the `cobaltcore.cloud/az` label the operator
 copies from the VM.
