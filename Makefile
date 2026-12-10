@@ -41,17 +41,18 @@ ctrlgen: controller-gen
 	output:crd:artifacts:config=dist/files/crds \
 	object:headerFile="hack/boilerplate.go.txt"
 
-CRD ?= dist/files/crds/cobaltcore.cloud_virtualmachines.yaml
+CRDS ?= dist/files/crds/cobaltcore.cloud_virtualmachines.yaml dist/files/crds/cobaltcore.cloud_virtualmachinemigrations.yaml
 FIXTURES ?= test/crd/fixtures
 
 .PHONY: crd-test
-crd-test: kind ## Validate the generated CRD against valid/invalid VM manifests on a kind apiserver.
+crd-test: kind ## Validate the generated CRDs against valid/invalid manifests on a kind apiserver.
 	@set -eu; \
 	$(KIND) create cluster --name $(KIND_CLUSTER) >/dev/null; \
 	trap '$(KIND) delete cluster --name $(KIND_CLUSTER) >/dev/null 2>&1' EXIT; \
 	$(KIND) export kubeconfig --name $(KIND_CLUSTER) >/dev/null; \
-	kubectl apply --server-side -f $(CRD) >/dev/null; \
-	kubectl wait --for=condition=established --timeout=60s crd/virtualmachines.cobaltcore.cloud >/dev/null; \
+	for crd in $(CRDS); do kubectl apply --server-side -f "$$crd" >/dev/null; done; \
+	kubectl wait --for=condition=established --timeout=60s \
+	  crd/virtualmachines.cobaltcore.cloud crd/virtualmachinemigrations.cobaltcore.cloud >/dev/null; \
 	rc=0; \
 	for f in $(FIXTURES)/valid/*.yaml; do \
 	  if kubectl apply --server-side --dry-run=server -f "$$f" >/dev/null 2>&1; \

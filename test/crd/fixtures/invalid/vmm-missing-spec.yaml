@@ -1,0 +1,8 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+# spec is missing. Must be rejected.
+apiVersion: cobaltcore.cloud/v1alpha1
+kind: VirtualMachineMigration
+metadata:
+  name: vmm-missing-spec
