@@ -49,6 +49,8 @@ multicluster:
           # inside the vm-operator's home cluster (where it's deployed)
           - cobaltcore.cloud/v1alpha1/VirtualMachine
           - cobaltcore.cloud/v1alpha1/VirtualMachineList
+          - cobaltcore.cloud/v1alpha1/VirtualMachineMigration
+          - cobaltcore.cloud/v1alpha1/VirtualMachineMigrationList
       remotes: []   # see values.yaml for the remote apiserver schema
           # The remotes config can be used in case you wish these
           # resources to be maintained in other cluster(s).
@@ -57,6 +59,47 @@ multicluster:
 Each remote apiserver must accept the manager ServiceAccount's tokens
 (Kubernetes structured auth); no extra RBAC is needed for home-cluster VMs.
 Set `multicluster.enabled=false` to drop the Secret, mount, and flag entirely.
+
+## Virtual machine migrations
+
+A `VirtualMachineMigration` (short name `vmm`) asks the operator to migrate a
+`VirtualMachine` through Nova and tracks the migration until it ends:
+
+```yaml
+apiVersion: cobaltcore.cloud/v1alpha1
+kind: VirtualMachineMigration
+metadata:
+  name: my-migration
+spec:
+  virtualMachineName: 00000000-0000-0000-0000-000000000001 # the Nova uuid
+  type: Live             # Live, Cold or Evacuate
+  targetHost:            # optional; the Nova scheduler picks a host if unset
+    name: node002-bb001
+```
+
+The spec is immutable. Progress is reported only through status conditions:
+`Initiated`, `Migrating`, `NovaSynced` and the terminal `Succeeded`, `Failed`
+or `Skipped`. Only one migration per VM runs at a time. A migration requested
+while another one is ongoing is not sent to Nova but marked `Skipped=True`:
+another migration resource of the VM is older or already running, or Nova
+reports a migration or other task for the server, even if no resource tracks
+it yet. Before Nova is called, `Initiated=Unknown` is persisted, so a
+restarted operator looks the migration up in Nova instead of requesting it
+twice. Cold migrations are confirmed automatically. A migration that does not
+end within `--vmm-timeout` is marked failed (Nova is not told to abort it),
+and deleting a migration does not cancel it in Nova.
+
+Migrations started outside the operator (e.g. by an administrator) are
+adopted: the operator creates a resource named after the Nova migration uuid
+and labelled `cobaltcore.cloud/origin=nova`. This covers migrations that are
+still running and those that finished within their retention, so short
+migrations between two syncs are visible too. Succeeded and skipped migrations
+are pruned after `--vmm-succeeded-ttl`, failed ones after `--vmm-failed-ttl`,
+measured from when Nova finished them. All knobs are exposed under
+`migrations` in the Helm values. The migration controllers run when OpenStack
+is enabled and the multicluster config serves the `VirtualMachineMigration`
+kinds; migrations are routed by the `cobaltcore.cloud/az` label the operator
+copies from the VM.
 
 ## Local development with Tilt
 
