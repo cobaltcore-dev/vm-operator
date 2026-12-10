@@ -6,12 +6,14 @@ package nova
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/gophercloud/gophercloud/v2"
 	"github.com/gophercloud/gophercloud/v2/openstack"
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/flavors"
+	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/migrations"
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/servers"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -46,6 +48,54 @@ type OpenStackClient interface {
 	// keyed by flavor id. The poll loop uses it to filter out servers whose flavor
 	// is not a hypervisor type this operator manages, before enqueuing.
 	FetchFlavors(ctx context.Context) (map[string]*flavors.Flavor, error)
+
+	// LiveMigrateServer asks Nova to live migrate the server (os-migrateLive).
+	// A nil host lets the Nova scheduler pick the destination; a nil
+	// blockMigration lets Nova decide ("auto").
+	LiveMigrateServer(ctx context.Context, uuid string, host *string, blockMigration *bool) error
+
+	// MigrateServer asks Nova to cold migrate the server (migrate). A nil host
+	// lets the Nova scheduler pick the destination.
+	MigrateServer(ctx context.Context, uuid string, host *string) error
+
+	// EvacuateServer asks Nova to evacuate the server from its (down) host
+	// (evacuate). A nil host lets the Nova scheduler pick the destination.
+	EvacuateServer(ctx context.Context, uuid string, host *string) error
+
+	// ConfirmResize confirms a finished cold migration (confirmResize).
+	ConfirmResize(ctx context.Context, uuid string) error
+
+	// ListMigrations lists Nova migration records (os-migrations) matching
+	// opts, following pagination.
+	ListMigrations(ctx context.Context, opts migrations.ListOpts) ([]migrations.Migration, error)
+}
+
+// Nova microversions the migration calls are pinned to, independent of the
+// configured default microversion.
+const (
+	// microversionLiveMigrate is the first version accepting "auto" for
+	// block_migration while still allowing a host to be passed (force was
+	// added in 2.30 but is never sent).
+	microversionLiveMigrate = "2.30"
+	// microversionMigrate is the first version accepting a host for migrate.
+	microversionMigrate = "2.56"
+	// microversionEvacuate drops onSharedStorage and force from evacuate while
+	// keeping the original power state of the server (2.95 changed that).
+	microversionEvacuate = "2.68"
+	// microversionMigrations is the first version returning uuid, user and
+	// project on migrations and supporting the related filters.
+	microversionMigrations = "2.80"
+)
+
+// IsNovaClientError reports whether err is a Nova API response with a 4xx
+// status code (except 401, which is an auth problem of the operator), i.e. Nova
+// rejected the request and repeating it as-is will not help.
+func IsNovaClientError(err error) bool {
+	var codeErr gophercloud.ErrUnexpectedResponseCode
+	if !errors.As(err, &codeErr) {
+		return false
+	}
+	return codeErr.Actual >= 400 && codeErr.Actual < 500 && codeErr.Actual != http.StatusUnauthorized
 }
 
 // OpenStackClientConfig supplies everything NewOpenStackClient needs to reach
@@ -347,4 +397,127 @@ func (c *openStackClient) FetchFlavors(ctx context.Context) (map[string]*flavors
 		out[flavor.ID] = &flavor
 	}
 	return out, nil
+}
+
+// withMicroversion returns a shallow copy of the compute client that requests
+// the given microversion, leaving the shared client untouched.
+func (c *openStackClient) withMicroversion(microversion string) *gophercloud.ServiceClient {
+	sc := *c.compute
+	sc.Microversion = microversion
+	return &sc
+}
+
+// serverAction posts a server action body to /servers/{uuid}/action.
+func (c *openStackClient) serverAction(ctx context.Context, sc *gophercloud.ServiceClient, uuid string, body any, okCodes ...int) error {
+	resp, err := sc.Post(ctx, sc.ServiceURL("servers", uuid, "action"), body, nil, &gophercloud.RequestOpts{
+		OkCodes: okCodes,
+	})
+	if resp != nil && resp.Body != nil {
+		resp.Body.Close()
+	}
+	return err
+}
+
+// LiveMigrateServer posts os-migrateLive. The body is built by hand because
+// block_migration is required (and may be "auto") at the pinned microversion,
+// which gophercloud's LiveMigrateOpts cannot express.
+func (c *openStackClient) LiveMigrateServer(ctx context.Context, uuid string, host *string, blockMigration *bool) error {
+	var block any = "auto"
+	if blockMigration != nil {
+		block = *blockMigration
+	}
+	body := map[string]any{"os-migrateLive": map[string]any{
+		"host":            host, // null lets the scheduler pick.
+		"block_migration": block,
+	}}
+	if err := c.serverAction(ctx, c.withMicroversion(microversionLiveMigrate), uuid, body, http.StatusAccepted); err != nil {
+		return fmt.Errorf("live migrating nova server %s: %w", uuid, err)
+	}
+	return nil
+}
+
+// MigrateServer posts migrate, optionally with a target host.
+func (c *openStackClient) MigrateServer(ctx context.Context, uuid string, host *string) error {
+	var opts any // {"migrate": null} lets the scheduler pick.
+	if host != nil {
+		opts = map[string]any{"host": *host}
+	}
+	body := map[string]any{"migrate": opts}
+	if err := c.serverAction(ctx, c.withMicroversion(microversionMigrate), uuid, body, http.StatusAccepted); err != nil {
+		return fmt.Errorf("migrating nova server %s: %w", uuid, err)
+	}
+	return nil
+}
+
+// EvacuateServer posts evacuate, optionally with a target host.
+func (c *openStackClient) EvacuateServer(ctx context.Context, uuid string, host *string) error {
+	opts := map[string]any{}
+	if host != nil {
+		opts["host"] = *host
+	}
+	body := map[string]any{"evacuate": opts}
+	if err := c.serverAction(ctx, c.withMicroversion(microversionEvacuate), uuid, body, http.StatusOK, http.StatusAccepted); err != nil {
+		return fmt.Errorf("evacuating nova server %s: %w", uuid, err)
+	}
+	return nil
+}
+
+// ConfirmResize posts confirmResize for a server in VERIFY_RESIZE.
+func (c *openStackClient) ConfirmResize(ctx context.Context, uuid string) error {
+	body := map[string]any{"confirmResize": nil}
+	if err := c.serverAction(ctx, c.compute, uuid, body, http.StatusNoContent); err != nil {
+		return fmt.Errorf("confirming resize of nova server %s: %w", uuid, err)
+	}
+	return nil
+}
+
+// ListMigrations lists os-migrations at the pinned microversion and follows the
+// migrations_links pagination Nova returns when a page is full (gophercloud's
+// migrations.List treats the listing as a single page).
+func (c *openStackClient) ListMigrations(ctx context.Context, opts migrations.ListOpts) ([]migrations.Migration, error) {
+	sc := c.withMicroversion(microversionMigrations)
+	query, err := opts.ToMigrationsListQuery()
+	if err != nil {
+		return nil, fmt.Errorf("building nova migrations query: %w", err)
+	}
+	url := sc.ServiceURL("os-migrations") + query
+
+	var all []migrations.Migration
+	seen := make(map[int64]struct{})
+	for url != "" {
+		var page struct {
+			Migrations []migrations.Migration `json:"migrations"`
+			Links      []struct {
+				Rel  string `json:"rel"`
+				Href string `json:"href"`
+			} `json:"migrations_links"`
+		}
+		resp, err := sc.Get(ctx, url, &page, &gophercloud.RequestOpts{OkCodes: []int{http.StatusOK}})
+		if resp != nil && resp.Body != nil {
+			resp.Body.Close()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("listing nova migrations: %w", err)
+		}
+		added := 0
+		for _, m := range page.Migrations {
+			if _, ok := seen[m.ID]; ok {
+				continue
+			}
+			seen[m.ID] = struct{}{}
+			all = append(all, m)
+			added++
+		}
+		url = ""
+		if added == 0 {
+			break // Guard against a next link that does not advance.
+		}
+		for _, link := range page.Links {
+			if link.Rel == "next" {
+				url = link.Href
+				break
+			}
+		}
+	}
+	return all, nil
 }
