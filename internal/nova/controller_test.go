@@ -775,3 +775,58 @@ func assertSyncedCondition(t *testing.T, vm *v1alpha1.VirtualMachine, status met
 		t.Errorf("NovaSynced condition = (%s, %s), want (%s, %s)", cond.Status, cond.Reason, status, reason)
 	}
 }
+
+func TestController_vmPredicate(t *testing.T) {
+	c := &Controller{Interval: time.Minute}
+	p := c.vmPredicate()
+	synced := func(created time.Time, cortex *v1alpha1.CortexSpec) *v1alpha1.VirtualMachine {
+		vm := &v1alpha1.VirtualMachine{ObjectMeta: metav1.ObjectMeta{Name: testVMUUID, CreationTimestamp: metav1.NewTime(created)}}
+		vm.Spec.Cortex = cortex
+		meta.SetStatusCondition(&vm.Status.Conditions, metav1.Condition{
+			Type: v1alpha1.ConditionTypeNovaSynced, Status: metav1.ConditionTrue, Reason: v1alpha1.ConditionReasonNovaSyncedOK,
+		})
+		return vm
+	}
+	old := time.Now().Add(-time.Hour)
+	unsynced := &v1alpha1.VirtualMachine{ObjectMeta: metav1.ObjectMeta{Name: testVMUUID, CreationTimestamp: metav1.NewTime(old)}}
+
+	if !p.Create(event.CreateEvent{Object: unsynced}) {
+		t.Error("create of an unsynced VM did not fire")
+	}
+	if !p.Create(event.CreateEvent{Object: synced(time.Now(), nil)}) {
+		t.Error("create of a new VM did not fire")
+	}
+	if p.Create(event.CreateEvent{Object: synced(old, nil)}) {
+		t.Error("initial list of an existing synced VM fired")
+	}
+
+	before := synced(old, &v1alpha1.CortexSpec{SchedulingIntent: "create"})
+	after := synced(old, &v1alpha1.CortexSpec{SchedulingIntent: "live-migration"})
+	if !p.Update(event.UpdateEvent{ObjectOld: before, ObjectNew: after}) {
+		t.Error("cortex spec change did not fire")
+	}
+	statusOnly := before.DeepCopy()
+	statusOnly.Status.Nova = &v1alpha1.NovaStatus{Status: "ACTIVE"}
+	meta.SetStatusCondition(&statusOnly.Status.Conditions, metav1.Condition{
+		Type: v1alpha1.ConditionTypeMigrating, Status: metav1.ConditionFalse, Reason: v1alpha1.ConditionReasonMigratingNotMigrating,
+	})
+	if p.Update(event.UpdateEvent{ObjectOld: before, ObjectNew: statusOnly}) {
+		t.Error("status-only update fired")
+	}
+	if !p.Update(event.UpdateEvent{ObjectOld: unsynced, ObjectNew: unsynced}) {
+		t.Error("update of an unsynced VM did not fire")
+	}
+}
+
+func TestController_interval(t *testing.T) {
+	for in, want := range map[time.Duration]time.Duration{
+		0:                DefaultInterval,
+		-time.Second:     DefaultInterval,
+		time.Millisecond: MinInterval,
+		30 * time.Second: 30 * time.Second,
+	} {
+		if got := (&Controller{Interval: in}).interval(); got != want {
+			t.Errorf("interval(%v) = %v, want %v", in, got, want)
+		}
+	}
+}
