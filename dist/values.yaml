@@ -138,6 +138,14 @@ migrations:
   # How long a migration may take, measured from its start, before it is
   # marked failed. Nova is not told to abort it. Rendered as --vmm-timeout.
   timeout: 2h
+  # How often Nova migrations are listed to adopt the ones started outside the
+  # operator. Rendered as --vmm-sync-interval.
+  syncInterval: 60s
+  # How long succeeded and failed migrations are retained. Finished Nova
+  # migrations started outside the operator are adopted within this window.
+  # Rendered as --vmm-succeeded-ttl and --vmm-failed-ttl.
+  succeededTTL: 1h
+  failedTTL: 24h
 
 # [OpenStack]: credentials and endpoint for the Nova sync controller. The whole
 # `config` block below is rendered into a Kubernetes Secret and mounted into the

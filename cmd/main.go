@@ -55,6 +55,9 @@ func main() {
 	var novaDeletionTTL time.Duration
 	var vmmPollInterval time.Duration
 	var vmmTimeout time.Duration
+	var vmmSyncInterval time.Duration
+	var vmmSucceededTTL time.Duration
+	var vmmFailedTTL time.Duration
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":2112",
 		"The address the metrics endpoint binds to.")
@@ -82,6 +85,12 @@ func main() {
 		"How often active VirtualMachineMigrations are re-evaluated against Nova.")
 	flag.DurationVar(&vmmTimeout, "vmm-timeout", nova.DefaultMigrationTimeout,
 		"How long a VirtualMachineMigration may take (measured from its start) before it is marked failed.")
+	flag.DurationVar(&vmmSyncInterval, "vmm-sync-interval", nova.DefaultMigrationSyncInterval,
+		"How often Nova migrations are listed to adopt the ones started outside the operator.")
+	flag.DurationVar(&vmmSucceededTTL, "vmm-succeeded-ttl", nova.DefaultMigrationSucceededTTL,
+		"How long a succeeded VirtualMachineMigration is retained; succeeded Nova migrations are adopted within this window.")
+	flag.DurationVar(&vmmFailedTTL, "vmm-failed-ttl", nova.DefaultMigrationFailedTTL,
+		"How long a failed VirtualMachineMigration is retained; failed Nova migrations are adopted within this window.")
 
 	opts := zap.Options{Development: true}
 	opts.BindFlags(flag.CommandLine)
@@ -226,6 +235,19 @@ func main() {
 			setupLog.Info("VirtualMachineMigration is not configured in the multicluster client, migrations disabled",
 				"reason", err.Error())
 		} else {
+			migrationSync := &nova.MigrationSync{
+				Client:       multiclusterClient,
+				OpenStack:    meteredOpenstackClient,
+				Interval:     vmmSyncInterval,
+				Timeout:      vmmTimeout,
+				SucceededTTL: vmmSucceededTTL,
+				FailedTTL:    vmmFailedTTL,
+				Metrics:      novaMetrics,
+			}
+			if err := migrationSync.SetupWithManager(mgr); err != nil {
+				setupLog.Error(err, "unable to create runnable", "runnable", "nova-migration-sync")
+				os.Exit(1)
+			}
 			if err := (&nova.MigrationController{
 				Client:       multiclusterClient,
 				Scheme:       mgr.GetScheme(),
@@ -233,6 +255,7 @@ func main() {
 				PollInterval: vmmPollInterval,
 				Timeout:      vmmTimeout,
 				Metrics:      novaMetrics,
+				Sync:         migrationSync,
 			}).SetupWithManager(mgr); err != nil {
 				setupLog.Error(err, "unable to create controller", "controller", "nova-migration")
 				os.Exit(1)
