@@ -1,0 +1,12 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+# A live migration of the sample VirtualMachine (samples/vm.yaml), letting the
+# Nova scheduler pick the target host.
+apiVersion: cobaltcore.cloud/v1alpha1
+kind: VirtualMachineMigration
+metadata:
+  name: sample-live-migration
+spec:
+  virtualMachineName: 00000000-0000-0000-0000-000000000001
+  type: Live

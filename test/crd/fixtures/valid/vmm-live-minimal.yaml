@@ -1,0 +1,11 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+# Live migration with required fields only. Must be accepted.
+apiVersion: cobaltcore.cloud/v1alpha1
+kind: VirtualMachineMigration
+metadata:
+  name: vmm-live-minimal
+spec:
+  virtualMachineName: 00000000-0000-0000-0000-000000000001
+  type: Live

@@ -1,0 +1,18 @@
+# Copyright SAP SE
+# SPDX-License-Identifier: Apache-2.0
+
+# Live migration with target host, options and ownership. Must be accepted.
+apiVersion: cobaltcore.cloud/v1alpha1
+kind: VirtualMachineMigration
+metadata:
+  name: vmm-live-full
+spec:
+  virtualMachineName: 00000000-0000-0000-0000-000000000001
+  type: Live
+  targetHost:
+    name: node001-bb001
+  live:
+    blockMigration: true
+  ownership:
+    project: 11111111-1111-1111-1111-111111111111
+    user: 33333333-3333-3333-3333-333333333333
