@@ -25,6 +25,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	v1alpha1 "github.com/cobaltcore-dev/vm-operator/api/v1alpha1"
@@ -81,6 +82,12 @@ type Controller struct {
 
 	// Metrics records reconcile and poll instrumentation. May be nil (no-op).
 	Metrics *Metrics
+
+	// WatchMigrations enables deriving the Migrating condition from the
+	// VirtualMachineMigration resources of a VM, and reconciling the VM
+	// whenever one of them changes its lifecycle state. It requires the
+	// VirtualMachineMigration kinds to be served by the client.
+	WatchMigrations bool
 }
 
 // Reconcile brings a single VirtualMachine in line with Nova's view of the
@@ -274,14 +281,31 @@ func (c *Controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		Message: message,
 	})
 
+	// Derive the Migrating condition from the VM's migration resources rather
+	// than asking Nova again: Nova migrations reach them through MigrationSync.
+	if c.WatchMigrations {
+		vmms, err := c.migrationsOf(ctx, vm.Name)
+		if err != nil {
+			c.Metrics.observeReconcile(outcomeError, start)
+			return ctrl.Result{}, err
+		}
+		current := meta.FindStatusCondition(vm.Status.Conditions, v1alpha1.ConditionTypeMigrating)
+		if cond := migratingCondition(current, vmms); cond != nil {
+			meta.SetStatusCondition(&vm.Status.Conditions, *cond)
+		}
+	}
+
 	// Skip the write when nothing meaningful changed: neither the Nova fields nor
-	// the NovaSynced condition (ignoring the timestamp SetStatusCondition only
-	// bumps on a real change).
-	oldCond := meta.FindStatusCondition(base.Status.Conditions, v1alpha1.ConditionTypeNovaSynced)
-	newCond := meta.FindStatusCondition(vm.Status.Conditions, v1alpha1.ConditionTypeNovaSynced)
-	conditionChanged := (oldCond == nil) != (newCond == nil) ||
-		(oldCond != nil && newCond != nil &&
-			(oldCond.Status != newCond.Status || oldCond.Reason != newCond.Reason || oldCond.Message != newCond.Message))
+	// the conditions this controller owns (ignoring the timestamp
+	// SetStatusCondition only bumps on a real change).
+	conditionChanged := false
+	for _, t := range []string{v1alpha1.ConditionTypeNovaSynced, v1alpha1.ConditionTypeMigrating} {
+		oldCond := meta.FindStatusCondition(base.Status.Conditions, t)
+		newCond := meta.FindStatusCondition(vm.Status.Conditions, t)
+		conditionChanged = conditionChanged || (oldCond == nil) != (newCond == nil) ||
+			(oldCond != nil && newCond != nil &&
+				(oldCond.Status != newCond.Status || oldCond.Reason != newCond.Reason || oldCond.Message != newCond.Message))
+	}
 	if !changed && !conditionChanged {
 		c.Metrics.observeReconcile(outcome, start)
 		return ctrl.Result{RequeueAfter: requeueAfter}, nil
@@ -312,6 +336,21 @@ func (c *Controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	log.V(1).Info("synced VirtualMachine with nova", "name", req.Name, "serverFound", inNova)
 	c.Metrics.observeReconcile(outcome, start)
 	return ctrl.Result{RequeueAfter: requeueAfter}, nil
+}
+
+// migrationsOf returns the VirtualMachineMigrations of the named VM.
+func (c *Controller) migrationsOf(ctx context.Context, vmName string) ([]v1alpha1.VirtualMachineMigration, error) {
+	all, err := listMigrations(ctx, c.Client)
+	if err != nil {
+		return nil, err
+	}
+	var out []v1alpha1.VirtualMachineMigration
+	for i := range all {
+		if all[i].Spec.VirtualMachineName == vmName {
+			out = append(out, all[i])
+		}
+	}
+	return out, nil
 }
 
 // Start runs the periodic poll loop until ctx is cancelled. It implements
@@ -450,7 +489,14 @@ func (c *Controller) poll(ctx context.Context, log logr.Logger) {
 //     next poll tick. A synced resource (condition present) never re-triggers the
 //     watch, so the reconciler's own status writes do not loop.
 //
-// Both sources enqueue the same request key per uuid, so the workqueue coalesces
+// With WatchMigrations, a third source watches VirtualMachineMigrations (in
+// every cluster serving them) and reconciles their VM whenever a migration is
+// created, deleted, or changes its lifecycle state. The reconcile fetches the
+// server fresh from Nova and derives the Migrating condition. Progress-only
+// writes on migrations are ignored, and this controller never writes
+// migrations, so the two controllers do not trigger each other in a loop.
+//
+// All sources enqueue the same request key per uuid, so the workqueue coalesces
 // duplicates. Watch-driven pruning of the CRD is handled by GarbageCollector.
 func (c *Controller) SetupWithManager(mgr manager.Manager) error {
 	if mgr == nil {
@@ -466,7 +512,16 @@ func (c *Controller) SetupWithManager(mgr manager.Manager) error {
 		return err
 	}
 
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr)
+	if c.WatchMigrations {
+		var err error
+		b, err = watchAcrossClusters(b, c.Client, &v1alpha1.VirtualMachineMigration{},
+			handler.EnqueueRequestsFromMapFunc(migrationToVM), migrationLifecyclePredicate())
+		if err != nil {
+			return err
+		}
+	}
+	return b.
 		Named("nova").
 		WatchesRawSource(src).
 		Watches(&v1alpha1.VirtualMachine{},
@@ -491,4 +546,28 @@ func (c *Controller) SetupWithManager(mgr manager.Manager) error {
 				GenericFunc: func(event.GenericEvent) bool { return false },
 			})).
 		Complete(c)
+}
+
+// migrationToVM maps a VirtualMachineMigration onto its VirtualMachine.
+func migrationToVM(_ context.Context, obj client.Object) []reconcile.Request {
+	vmm, ok := obj.(*v1alpha1.VirtualMachineMigration)
+	if !ok || vmm.Spec.VirtualMachineName == "" {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: client.ObjectKey{Name: vmm.Spec.VirtualMachineName}}}
+}
+
+// migrationLifecyclePredicate fires for created and deleted migrations and for
+// changes of their lifecycle conditions.
+func migrationLifecyclePredicate() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(event.CreateEvent) bool { return true },
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldVMM, ok1 := e.ObjectOld.(*v1alpha1.VirtualMachineMigration)
+			newVMM, ok2 := e.ObjectNew.(*v1alpha1.VirtualMachineMigration)
+			return ok1 && ok2 && vmmLifecycleChanged(oldVMM, newVMM)
+		},
+		DeleteFunc:  func(event.DeleteEvent) bool { return true },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
 }
