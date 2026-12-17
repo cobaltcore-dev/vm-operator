@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-logr/logr"
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/flavors"
+	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/migrations"
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/servers"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -58,6 +59,74 @@ type fakeOpenStackClient struct {
 
 	flavors   map[string]*flavors.Flavor // flavors keyed by id, for FetchFlavor/FetchFlavors
 	flavorErr error                      // optional FetchFlavor/FetchFlavors error
+
+	migrations    []migrations.Migration // os-migrations records, filtered by ListMigrations
+	listErr       error                  // optional ListMigrations error
+	actionErr     error                  // optional error returned by migration actions
+	confirmErr    error                  // optional ConfirmResize error
+	actions       []fakeMigrationAction  // migration actions received, in order
+	confirms      int                    // ConfirmResize call count
+	onAction      func(f *fakeOpenStackClient, a fakeMigrationAction)
+	statusQueries []string // statuses queried via ListMigrations
+}
+
+// fakeMigrationAction records a migration request sent to the fake.
+type fakeMigrationAction struct {
+	method         string
+	uuid           string
+	host           *string
+	blockMigration *bool
+}
+
+func (f *fakeOpenStackClient) recordAction(a fakeMigrationAction) error {
+	f.actions = append(f.actions, a)
+	if f.actionErr != nil {
+		return f.actionErr
+	}
+	if f.onAction != nil {
+		f.onAction(f, a)
+	}
+	return nil
+}
+
+func (f *fakeOpenStackClient) LiveMigrateServer(_ context.Context, uuid string, host *string, block *bool) error {
+	return f.recordAction(fakeMigrationAction{method: apiMethodLiveMigrateServer, uuid: uuid, host: host, blockMigration: block})
+}
+
+func (f *fakeOpenStackClient) MigrateServer(_ context.Context, uuid string, host *string) error {
+	return f.recordAction(fakeMigrationAction{method: apiMethodMigrateServer, uuid: uuid, host: host})
+}
+
+func (f *fakeOpenStackClient) EvacuateServer(_ context.Context, uuid string, host *string) error {
+	return f.recordAction(fakeMigrationAction{method: apiMethodEvacuateServer, uuid: uuid, host: host})
+}
+
+func (f *fakeOpenStackClient) ConfirmResize(context.Context, string) error {
+	f.confirms++
+	return f.confirmErr
+}
+
+func (f *fakeOpenStackClient) ListMigrations(_ context.Context, opts migrations.ListOpts) ([]migrations.Migration, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	if opts.Status != nil {
+		f.statusQueries = append(f.statusQueries, *opts.Status)
+	}
+	var out []migrations.Migration
+	for _, m := range f.migrations {
+		if opts.InstanceID != nil && m.InstanceID != *opts.InstanceID {
+			continue
+		}
+		if opts.Status != nil && m.Status != *opts.Status {
+			continue
+		}
+		if opts.ChangesSince != nil && m.UpdatedAt.Before(*opts.ChangesSince) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 func (f *fakeOpenStackClient) FetchServers(context.Context) ([]servers.Server, error) {
@@ -123,7 +192,7 @@ func newTestClient(t *testing.T, scheme *runtime.Scheme, objs ...client.Object) 
 	return fake.NewClientBuilder().
 		WithScheme(scheme).
 		WithObjects(objs...).
-		WithStatusSubresource(&v1alpha1.VirtualMachine{}).
+		WithStatusSubresource(&v1alpha1.VirtualMachine{}, &v1alpha1.VirtualMachineMigration{}).
 		Build()
 }
 
