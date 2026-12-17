@@ -197,7 +197,7 @@ func (s *MigrationSync) relevant(m *migrations.Migration, t v1alpha1.MigrationTy
 		return false
 	}
 	completed := m.UpdatedAt
-	if completed.IsZero() {
+	if completed.IsZero() || completed.After(now) {
 		completed = m.CreatedAt
 	}
 	switch classifyNovaMigration(t, m.Status) {
