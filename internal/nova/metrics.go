@@ -71,6 +71,9 @@ type Metrics struct {
 	apiRequestsTotal   *prometheus.CounterVec
 	apiRequestDuration *prometheus.HistogramVec
 	pruneTotal         *prometheus.CounterVec
+
+	migrationReconcileTotal *prometheus.CounterVec
+	migrationResultTotal    *prometheus.CounterVec
 }
 
 // Compile-time assertion that *Metrics is a Collector.
@@ -123,6 +126,14 @@ func NewMetrics() *Metrics {
 			Name: metricPrefix + "prune_total",
 			Help: "Total number of VirtualMachine prunes by the cleanup controller, by outcome.",
 		}, []string{"outcome"}),
+		migrationReconcileTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: metricPrefix + "migration_reconcile_total",
+			Help: "Total number of VirtualMachineMigration reconciles by outcome.",
+		}, []string{"outcome"}),
+		migrationResultTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: metricPrefix + "migration_result_total",
+			Help: "Total number of VirtualMachineMigrations reaching a terminal state, by type, result and reason.",
+		}, []string{"type", "result", "reason"}),
 	}
 }
 
@@ -134,6 +145,7 @@ func (m *Metrics) collectors() []prometheus.Collector {
 		m.servers, m.managedVMs, m.lastPollEnqueued,
 		m.apiRequestsTotal, m.apiRequestDuration,
 		m.pruneTotal,
+		m.migrationReconcileTotal, m.migrationResultTotal,
 	}
 }
 
@@ -202,6 +214,22 @@ func (m *Metrics) recordPrune(outcome string) {
 		return
 	}
 	m.pruneTotal.WithLabelValues(outcome).Inc()
+}
+
+// observeMigrationReconcile counts a single migration reconcile by outcome.
+func (m *Metrics) observeMigrationReconcile(outcome string) {
+	if m == nil {
+		return
+	}
+	m.migrationReconcileTotal.WithLabelValues(outcome).Inc()
+}
+
+// recordMigrationResult counts a migration reaching a terminal state.
+func (m *Metrics) recordMigrationResult(migrationType, result, reason string) {
+	if m == nil {
+		return
+	}
+	m.migrationResultTotal.WithLabelValues(migrationType, result, reason).Inc()
 }
 
 // meteredOpenStackClient wraps an OpenStackClient and records request count,
