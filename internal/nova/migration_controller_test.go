@@ -217,10 +217,21 @@ func TestMigrationController_SkippedForUntrackedNovaMigration(t *testing.T) {
 	}
 	c := newMigrationController(t, os, testVM(), testVMM("mine", v1alpha1.MigrationTypeLive, time.Minute))
 
+	c.Sync = &MigrationSync{trigger: make(chan string, 1)}
+
 	_, got := reconcileVMM(t, c, "mine")
 	wantCondition(t, got, v1alpha1.VMMConditionTypeSkipped, metav1.ConditionTrue, v1alpha1.VMMConditionReasonSkippedAlreadyMigrating)
 	if len(os.actions) != 0 {
 		t.Fatalf("request sent despite ongoing nova migration: %+v", os.actions)
+	}
+	// The ongoing nova migration is adopted right away.
+	select {
+	case vm := <-c.Sync.trigger:
+		if vm != testVMUUID {
+			t.Errorf("triggered adoption for %q", vm)
+		}
+	default:
+		t.Error("no adoption triggered for the ongoing nova migration")
 	}
 }
 
