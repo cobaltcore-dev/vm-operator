@@ -18,7 +18,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
-	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
@@ -353,21 +352,29 @@ func (c *Controller) migrationsOf(ctx context.Context, vmName string) ([]v1alpha
 	return out, nil
 }
 
+// interval returns the poll interval: Interval clamped to [MinInterval, ∞), or
+// DefaultInterval if it is not positive.
+func (c *Controller) interval() time.Duration {
+	switch {
+	case c.Interval <= 0:
+		return DefaultInterval
+	case c.Interval < MinInterval:
+		return MinInterval
+	default:
+		return c.Interval
+	}
+}
+
 // Start runs the periodic poll loop until ctx is cancelled. It implements
 // manager.Runnable so the manager owns its lifecycle; it is registered via
 // mgr.Add in SetupWithManager.
 func (c *Controller) Start(ctx context.Context) error {
 	log := logf.FromContext(ctx).WithName("nova-poll")
 
-	interval := c.Interval
-	if interval <= 0 {
-		interval = DefaultInterval
-	}
-	// Safety: ensure interval is at least MinInterval to prevent tight loops.
-	if interval < MinInterval {
+	interval := c.interval()
+	if interval != c.Interval && c.Interval > 0 {
 		log.Info("poll interval too low, using minimum",
 			"configuredInterval", c.Interval, "minInterval", MinInterval)
-		interval = MinInterval
 	}
 
 	log.Info("starting nova poll loop", "interval", interval)
@@ -482,12 +489,11 @@ func (c *Controller) poll(ctx context.Context, log logr.Logger) {
 //
 // Two event sources feed the one reconciler:
 //   - the eventCh raw source fed by the poll loop (the bulk-diff driver);
-//   - a watch on VirtualMachine objects, predicated to fire only for a resource
-//     that has never recorded a NovaSynced condition — i.e. created/updated but
-//     with no Nova information yet (e.g. a Cortex-created VM awaiting its first
-//     sync). This picks such resources up promptly instead of waiting for the
-//     next poll tick. A synced resource (condition present) never re-triggers the
-//     watch, so the reconciler's own status writes do not loop.
+//   - a watch on VirtualMachine objects (in every cluster serving them),
+//     predicated to fire for resources without Nova information yet, newly
+//     created resources, and Cortex spec changes (see vmPredicate). This picks
+//     such resources up promptly instead of waiting for the next poll tick,
+//     while the reconciler's own writes never re-trigger the watch.
 //
 // With WatchMigrations, a third source watches VirtualMachineMigrations (in
 // every cluster serving them) and reconciles their VM whenever a migration is
@@ -521,31 +527,49 @@ func (c *Controller) SetupWithManager(mgr manager.Manager) error {
 			return err
 		}
 	}
+	b, err := watchAcrossClusters(b, c.Client, &v1alpha1.VirtualMachine{},
+		&handler.EnqueueRequestForObject{}, c.vmPredicate())
+	if err != nil {
+		return err
+	}
 	return b.
 		Named("nova").
 		WatchesRawSource(src).
-		Watches(&v1alpha1.VirtualMachine{},
-			&handler.EnqueueRequestForObject{},
-			// Fire only for a VirtualMachine that has never recorded a NovaSynced
-			// condition (created/updated but no nova info yet). A synced resource
-			// (True), a gone resource (True/ServerGone) and a failed sync (False,
-			// which Reconcile already requeues with backoff) are all dropped, so
-			// the reconciler's own status writes never re-trigger the watch. Delete
-			// is GarbageCollector's job; Generic arrives via the raw source above.
-			// The checks are in-memory only, so they cannot block the workqueue.
-			builder.WithPredicates(predicate.Funcs{
-				CreateFunc: func(e event.CreateEvent) bool {
-					vm, ok := e.Object.(*v1alpha1.VirtualMachine)
-					return ok && meta.FindStatusCondition(vm.Status.Conditions, v1alpha1.ConditionTypeNovaSynced) == nil
-				},
-				UpdateFunc: func(e event.UpdateEvent) bool {
-					vm, ok := e.ObjectNew.(*v1alpha1.VirtualMachine)
-					return ok && meta.FindStatusCondition(vm.Status.Conditions, v1alpha1.ConditionTypeNovaSynced) == nil
-				},
-				DeleteFunc:  func(event.DeleteEvent) bool { return false },
-				GenericFunc: func(event.GenericEvent) bool { return false },
-			})).
 		Complete(c)
+}
+
+// vmPredicate selects the VirtualMachine events that warrant a fresh Nova fetch
+// ahead of the next poll:
+//
+//   - a resource that has never recorded a NovaSynced condition (created or
+//     updated without Nova information yet, e.g. a Cortex-created VM awaiting
+//     its first sync),
+//   - a newly created resource (created within the poll interval; the
+//     informers' initial list after a restart reports every resource as
+//     created, and refetching the whole fleet from Nova is left to the poll),
+//   - a change of the Cortex spec (e.g. a new scheduling intent such as a
+//     migration), which this controller never writes itself.
+//
+// The reconciler's own status and Nova spec writes therefore never re-trigger
+// the watch. Delete is GarbageCollector's job; Generic arrives via the raw
+// source. The checks are in-memory only, so they cannot block the workqueue.
+func (c *Controller) vmPredicate() predicate.Predicate {
+	unsynced := func(vm *v1alpha1.VirtualMachine) bool {
+		return meta.FindStatusCondition(vm.Status.Conditions, v1alpha1.ConditionTypeNovaSynced) == nil
+	}
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			vm, ok := e.Object.(*v1alpha1.VirtualMachine)
+			return ok && (unsynced(vm) || time.Since(vm.CreationTimestamp.Time) < c.interval())
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldVM, ok1 := e.ObjectOld.(*v1alpha1.VirtualMachine)
+			newVM, ok2 := e.ObjectNew.(*v1alpha1.VirtualMachine)
+			return ok1 && ok2 && (unsynced(newVM) || !equality.Semantic.DeepEqual(oldVM.Spec.Cortex, newVM.Spec.Cortex))
+		},
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
 }
 
 // migrationToVM maps a VirtualMachineMigration onto its VirtualMachine.
