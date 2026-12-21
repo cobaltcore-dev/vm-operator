@@ -193,6 +193,9 @@ if os_auth_url:
         echo_off=True,
         quiet=True,
     ))
+# Can be used to manually enable OpenStack integration when the secret is managed outside Tilt
+elif len(os.getenv('MANUAL_OPENSTACK', '')) > 0:
+    openstack_set = ['openstack.enabled=true', 'openstack.createSecret=false']
 else:
     warn('OS_AUTH_URL is not set; deploying without OpenStack config. ' +
          'Source your openrc (OS_USERNAME, OS_PASSWORD, ...) before `tilt up` ' +
