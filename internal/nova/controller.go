@@ -174,29 +174,34 @@ func (c *Controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	// returned for retry (see below). A gone server needs no conversion.
 	var conv ConvertedVirtualMachine
 	if inNova {
-		// Resolve the flavor by its id. An absent id leaves the flavor nil, which
-		// convert rejects as unmanaged (an expected skip). A present id that fails to
-		// fetch is NOT swallowed: the poll loop already filtered this server in using
-		// its bulk flavor listing, so a per-server fetch failure here is unexpected and
-		// is propagated for retry rather than silently dropped as "no managed flavor".
-		var flavor *flavors.Flavor
-		if id, _ := server.Flavor["id"].(string); id != "" {
-			f, ferr := c.OpenStack.FetchFlavor(ctx, id)
-			if ferr != nil {
-				c.Metrics.observeReconcile(outcomeError, start)
-				return ctrl.Result{}, fmt.Errorf("fetching flavor %s for nova server %s: %w", id, req.Name, ferr)
-			}
-			flavor = f
-		} else {
-			log.V(1).Info("nova server has no flavor id", "name", req.Name)
+		// Resolve the flavor. Below microversion 2.47 Nova references it by id; from
+		// 2.47 on it embeds a copy, whose id (and extra specs, if hidden) are taken
+		// from the Nova flavor of the same name. Neither leaves the flavor nil, which
+		// convert rejects as unmanaged (an expected skip). A failed flavor fetch is
+		// NOT swallowed: it is propagated for retry rather than silently dropped as
+		// "no managed flavor".
+		var listed *flavors.Flavor
+		var ferr error
+		switch {
+		case serverFlavorID(server) != "":
+			listed, ferr = c.OpenStack.FetchFlavor(ctx, serverFlavorID(server))
+		case serverFlavorName(server) != "":
+			listed, ferr = c.OpenStack.FetchFlavorByName(ctx, serverFlavorName(server))
+		default:
+			log.V(1).Info("nova server has no flavor id or embedded flavor", "name", req.Name)
 		}
-		// A missing flavor id leaves flavor nil; ConvertToVirtualMachine then returns
+		if ferr != nil {
+			c.Metrics.observeReconcile(outcomeError, start)
+			return ctrl.Result{}, fmt.Errorf("fetching flavor for nova server %s: %w", req.Name, ferr)
+		}
+		flavor := ResolveFlavor(server, listed)
+		// An unresolved flavor stays nil; ConvertToVirtualMachine then returns
 		// ErrUnmanagedHypervisorType, skipped as a noop below.
 		converted, convErr := ConvertToVirtualMachine(server, flavor, c.Region)
 		switch {
 		case errors.Is(convErr, ErrUnmanagedHypervisorType):
-			flavorID, _ := server.Flavor["id"].(string)
-			log.V(1).Info("skipping: nova server has no managed flavor", "name", req.Name, "flavorID", flavorID)
+			log.V(1).Info("skipping: nova server has no managed flavor", "name", req.Name,
+				"flavorID", serverFlavorID(server), "flavorName", serverFlavorName(server))
 			c.Metrics.observeReconcile(outcomeNoop, start)
 			return ctrl.Result{}, nil
 		case convErr != nil:
@@ -418,6 +423,7 @@ func (c *Controller) poll(ctx context.Context, log logr.Logger) {
 		c.Metrics.observePoll("error", start)
 		return
 	}
+	flavorIx := NewFlavorIndex(flavorsByID)
 	var vmList v1alpha1.VirtualMachineList
 	if err := c.List(ctx, &vmList); err != nil {
 		log.Error(err, "failed to list VirtualMachines")
@@ -431,8 +437,7 @@ func (c *Controller) poll(ctx context.Context, log logr.Logger) {
 	// unexpected, so log it (the server is still skipped) rather than swallow it.
 	managed := make(map[string]ConvertedVirtualMachine, len(novaServers))
 	for i := range novaServers {
-		flavorID, _ := novaServers[i].Flavor["id"].(string) // comma-ok: may be absent.
-		conv, err := ConvertToVirtualMachine(&novaServers[i], flavorsByID[flavorID], c.Region)
+		conv, err := ConvertToVirtualMachine(&novaServers[i], ResolveFlavor(&novaServers[i], flavorIx.Lookup(&novaServers[i])), c.Region)
 		switch {
 		case errors.Is(err, ErrUnmanagedHypervisorType):
 			continue
