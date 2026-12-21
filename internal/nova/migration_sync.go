@@ -225,6 +225,7 @@ func (s *MigrationSync) adopt(ctx context.Context, log logr.Logger, vmName strin
 		return 0, err
 	}
 	if len(records) == 0 {
+		log.V(1).Info("nova returned no migrations", "vm", vmName, "changesSince", since)
 		return 0, nil
 	}
 
@@ -245,24 +246,37 @@ func (s *MigrationSync) adopt(ctx context.Context, log logr.Logger, vmName strin
 	}
 
 	created := 0
+	// skipped counts the records not adopted, by reason, for the summary below.
+	var unmanaged, alreadyClaimed, vmRequesting, irrelevant, noVM, createFailed int
+	defer func() {
+		log.V(1).Info("nova migration adoption summary", "vm", vmName, "changesSince", since,
+			"records", len(records), "adopted", created, "unmanagedType", unmanaged,
+			"alreadyClaimed", alreadyClaimed, "vmRequesting", vmRequesting,
+			"notRelevant", irrelevant, "noVirtualMachine", noVM, "createFailed", createFailed)
+	}()
 	for i := range records {
 		m := &records[i]
 		t, managed := migrationTypeFromNova(m.MigrationType)
 		if !managed || m.UUID == "" {
+			unmanaged++
 			continue
 		}
 		if _, ok := claimed[m.UUID]; ok {
+			alreadyClaimed++
 			continue
 		}
 		if _, ok := requesting[m.InstanceID]; ok {
+			vmRequesting++
 			continue
 		}
 		if !s.relevant(m, t, now) {
+			irrelevant++
 			continue
 		}
 		var vm v1alpha1.VirtualMachine
 		if err := s.Get(ctx, client.ObjectKey{Name: m.InstanceID}, &vm); err != nil {
 			if apierrors.IsNotFound(err) {
+				noVM++
 				continue // Not a VM managed by this operator (yet).
 			}
 			return created, err
@@ -270,8 +284,10 @@ func (s *MigrationSync) adopt(ctx context.Context, log logr.Logger, vmName strin
 		vmm := adoptedMigration(m, t, &vm)
 		if err := s.Create(ctx, vmm); err != nil {
 			if apierrors.IsAlreadyExists(err) || mcl.IsDuplicateError(err) {
+				alreadyClaimed++
 				continue
 			}
+			createFailed++
 			s.Metrics.recordMigrationAdopt(adoptOutcomeError)
 			log.Error(err, "could not adopt nova migration", "uuid", m.UUID, "vm", m.InstanceID)
 			continue
