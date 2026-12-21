@@ -44,6 +44,11 @@ type OpenStackClient interface {
 	// microversion >=2.61.
 	FetchFlavor(ctx context.Context, id string) (*flavors.Flavor, error)
 
+	// FetchFlavorByName returns the Nova flavor with the given name, including
+	// its extra specs, or nil (with a nil error) if there is none. Reconcile uses
+	// it to resolve the flavor Nova embeds in servers from microversion 2.47 on,
+	// which carries the flavor name but no id.
+	FetchFlavorByName(ctx context.Context, name string) (*flavors.Flavor, error)
 	// FetchFlavors lists all flavors (public + private) with their extra specs,
 	// keyed by flavor id. The poll loop uses it to filter out servers whose flavor
 	// is not a hypervisor type this operator manages, before enqueuing.
@@ -366,6 +371,33 @@ func (c *openStackClient) FetchFlavor(ctx context.Context, id string) (*flavors.
 	}
 	flavor.ExtraSpecs = specs
 	return flavor, nil
+}
+
+// FetchFlavorByName lists all flavors (Nova cannot filter them by name) and
+// returns the one with the given name, with its extra specs fetched separately
+// as in FetchFlavor. Flavor names are unique in Nova.
+func (c *openStackClient) FetchFlavorByName(ctx context.Context, name string) (*flavors.Flavor, error) {
+	pages, err := flavors.ListDetail(c.compute, flavors.ListOpts{AccessType: flavors.AllAccess}).AllPages(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing nova flavors: %w", err)
+	}
+	list, err := flavors.ExtractFlavors(pages)
+	if err != nil {
+		return nil, fmt.Errorf("extracting nova flavors: %w", err)
+	}
+	for i := range list {
+		if list[i].Name != name {
+			continue
+		}
+		flavor := list[i]
+		specs, err := flavors.ListExtraSpecs(ctx, c.compute, flavor.ID).Extract()
+		if err != nil {
+			return nil, fmt.Errorf("getting extra specs for nova flavor %s: %w", flavor.ID, err)
+		}
+		flavor.ExtraSpecs = specs
+		return &flavor, nil
+	}
+	return nil, nil
 }
 
 // FetchFlavors lists all flavors (public + private, across all projects — the

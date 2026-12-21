@@ -156,6 +156,18 @@ func (f *fakeOpenStackClient) FetchFlavor(_ context.Context, id string) (*flavor
 	return f.flavors[id], nil
 }
 
+func (f *fakeOpenStackClient) FetchFlavorByName(_ context.Context, name string) (*flavors.Flavor, error) {
+	if f.flavorErr != nil {
+		return nil, f.flavorErr
+	}
+	for _, fl := range f.flavors {
+		if fl.Name == name {
+			return fl, nil
+		}
+	}
+	return nil, nil
+}
+
 func (f *fakeOpenStackClient) FetchFlavors(context.Context) (map[string]*flavors.Flavor, error) {
 	if f.flavorErr != nil {
 		return nil, f.flavorErr
@@ -606,6 +618,100 @@ func TestController_Reconcile_returnsFlavorFetchError(t *testing.T) {
 	var vm v1alpha1.VirtualMachine
 	if err := c.Get(context.Background(), types.NamespacedName{Name: testVMUUID}, &vm); !apierrors.IsNotFound(err) {
 		t.Errorf("expected no VM to be created when the flavor fetch fails, got err=%v", err)
+	}
+}
+
+func TestController_Reconcile_resolvesEmbeddedFlavor(t *testing.T) {
+	// From microversion 2.47 on, Nova embeds the flavor without an id. Sizing and
+	// extra specs come from the embedded copy; the id from the listed flavor of
+	// the same name.
+	scheme := newTestScheme(t)
+	c := &Controller{
+		Client: newTestClient(t, scheme), // no CRD seeded
+		Scheme: scheme,
+		Region: "qa-de-1",
+		OpenStack: &fakeOpenStackClient{
+			result: []servers.Server{{
+				ID:               testVMUUID,
+				Status:           "ACTIVE",
+				AvailabilityZone: "qa-de-1a",
+				Flavor: map[string]any{
+					"original_name": "m1.large",
+					"vcpus":         float64(4),
+					"ram":           float64(8192),
+					"extra_specs":   map[string]any{hypervisorTypeExtraSpec: "qemu"},
+				},
+			}},
+			flavors: map[string]*flavors.Flavor{"flavor-uuid": {ID: "flavor-uuid", Name: "m1.large", VCPUs: 1, RAM: 1}},
+		},
+	}
+
+	if _, err := c.Reconcile(context.Background(), request()); err != nil {
+		t.Fatalf("Reconcile error: %v", err)
+	}
+
+	got := getVM(t, c)
+	if got.Spec.Nova.Flavor.Name != "m1.large" || got.Spec.Nova.Flavor.FlavorID != "flavor-uuid" {
+		t.Errorf("spec.nova.flavor = %+v, want name m1.large / id flavor-uuid", got.Spec.Nova.Flavor)
+	}
+	if got.Spec.HypervisorType == nil || *got.Spec.HypervisorType != v1alpha1.HypervisorTypeQEMU {
+		t.Errorf("spec.hypervisorType = %v, want QEMU", got.Spec.HypervisorType)
+	}
+	cpu := got.Spec.Resources[v1alpha1.ResourceCPU]
+	mem := got.Spec.Resources[v1alpha1.ResourceMemory]
+	if cpu.Value() != 4 || mem.Value() != 8192*1024*1024 {
+		t.Errorf("spec.resources = %v, want 4 cpu / 8192Mi (from the embedded flavor)", got.Spec.Resources)
+	}
+}
+
+func TestController_Reconcile_embeddedFlavorTakesHiddenExtraSpecsFromNova(t *testing.T) {
+	// When the policy hides extra_specs from the embedded flavor, Reconcile takes
+	// them from the Nova flavor of the same name, fetched by itself.
+	scheme := newTestScheme(t)
+	c := &Controller{
+		Client: newTestClient(t, scheme), // no CRD seeded
+		Scheme: scheme,
+		Region: "qa-de-1",
+		OpenStack: &fakeOpenStackClient{
+			result: []servers.Server{{
+				ID:               testVMUUID,
+				Status:           "ACTIVE",
+				AvailabilityZone: "qa-de-1a",
+				Flavor:           map[string]any{"original_name": "f", "vcpus": float64(2), "ram": float64(2048)},
+			}},
+			flavors: map[string]*flavors.Flavor{"f": qemuFlavor("f", 2, 2048)},
+		},
+	}
+
+	if _, err := c.Reconcile(context.Background(), request()); err != nil {
+		t.Fatalf("Reconcile error: %v", err)
+	}
+
+	got := getVM(t, c)
+	if got.Spec.Nova.Flavor.FlavorID != "f" || got.Spec.Nova.Flavor.ExtraSpecs[hypervisorTypeExtraSpec] != "qemu" {
+		t.Errorf("spec.nova.flavor = %+v, want id f with qemu extra specs", got.Spec.Nova.Flavor)
+	}
+}
+
+func TestController_poll_enqueuesServersWithEmbeddedFlavor(t *testing.T) {
+	// The embedded flavor carries no extra specs (hidden by policy), so they are
+	// taken from the listed flavor of the same name.
+	c := &Controller{
+		Client: newTestClient(t, newTestScheme(t)),
+		OpenStack: &fakeOpenStackClient{
+			result: []servers.Server{
+				{ID: "managed", Status: "ACTIVE", Flavor: map[string]any{"original_name": "f", "vcpus": float64(2), "ram": float64(2048)}},
+				{ID: "unknown", Status: "ACTIVE", Flavor: map[string]any{"original_name": "gone", "vcpus": float64(2), "ram": float64(2048)}},
+			},
+			flavors: map[string]*flavors.Flavor{"f": qemuFlavor("f", 2, 2048)},
+		},
+		eventCh: make(chan event.GenericEvent, 4),
+	}
+
+	c.poll(context.Background(), logr.Discard())
+	got := drainEvents(c.eventCh)
+	if !got["managed"] || len(got) != 1 {
+		t.Errorf("enqueued %v, want only the server with a managed embedded flavor", got)
 	}
 }
 

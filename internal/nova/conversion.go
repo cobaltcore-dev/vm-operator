@@ -37,6 +37,83 @@ type ConvertedVirtualMachine struct {
 // errors.Is.
 var ErrUnmanagedHypervisorType = errors.New("nova server flavor is not a managed hypervisor type")
 
+// FlavorIndex holds the listed Nova flavors keyed by id and by name, so a
+// server's flavor can be looked up however Nova references it (see Lookup).
+type FlavorIndex struct {
+	byID   map[string]*flavors.Flavor
+	byName map[string]*flavors.Flavor
+}
+
+// NewFlavorIndex indexes the flavors returned by FetchFlavors.
+func NewFlavorIndex(byID map[string]*flavors.Flavor) FlavorIndex {
+	ix := FlavorIndex{byID: byID, byName: make(map[string]*flavors.Flavor, len(byID))}
+	for _, f := range byID {
+		if f != nil {
+			ix.byName[f.Name] = f
+		}
+	}
+	return ix
+}
+
+// Lookup returns the listed flavor the server references: by id below
+// microversion 2.47, by the name of the embedded flavor from 2.47 on. It
+// returns nil when the server references no flavor or it is not listed.
+func (ix FlavorIndex) Lookup(server *servers.Server) *flavors.Flavor {
+	if id := serverFlavorID(server); id != "" {
+		return ix.byID[id]
+	}
+	if name := serverFlavorName(server); name != "" {
+		return ix.byName[name]
+	}
+	return nil
+}
+
+// serverFlavorID returns the flavor id of a server, which Nova only reports
+// below microversion 2.47.
+func serverFlavorID(server *servers.Server) string {
+	id, _ := server.Flavor["id"].(string)
+	return id
+}
+
+// serverFlavorName returns the name of the flavor copy Nova embeds in a server
+// from microversion 2.47 on.
+func serverFlavorName(server *servers.Server) string {
+	name, _ := server.Flavor["original_name"].(string)
+	return name
+}
+
+// ResolveFlavor returns the flavor the server runs with, or nil if it cannot be
+// resolved, given listed, the Nova flavor the server references (nil if none
+// was found). Below microversion 2.47 Nova references the flavor by id only, so
+// the listed flavor is returned as-is. From 2.47 on Nova instead embeds a copy
+// of the flavor (original_name, vcpus, ram, extra_specs, but no id); its sizing
+// is taken from that copy, while the id, and the extra specs when the policy
+// hides them from the embedded copy, come from the listed flavor of the same
+// name.
+func ResolveFlavor(server *servers.Server, listed *flavors.Flavor) *flavors.Flavor {
+	name := serverFlavorName(server)
+	if name == "" {
+		return listed
+	}
+	vcpus, _ := server.Flavor["vcpus"].(float64)
+	ram, _ := server.Flavor["ram"].(float64)
+	flavor := &flavors.Flavor{Name: name, VCPUs: int(vcpus), RAM: int(ram)}
+	if specs, ok := server.Flavor["extra_specs"].(map[string]any); ok {
+		flavor.ExtraSpecs = make(map[string]string, len(specs))
+		for k, v := range specs {
+			if s, ok := v.(string); ok {
+				flavor.ExtraSpecs[k] = s
+			}
+		}
+	} else if listed != nil {
+		flavor.ExtraSpecs = listed.ExtraSpecs
+	}
+	if listed != nil {
+		flavor.ID = listed.ID
+	}
+	return flavor
+}
+
 // ConvertToVirtualMachine maps a Nova server + flavor onto a VirtualMachine. It
 // returns ErrUnmanagedHypervisorType when the flavor is not a hypervisor type
 // this operator manages (qemu/ch) — including a nil flavor, e.g. a

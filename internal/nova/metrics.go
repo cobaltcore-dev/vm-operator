@@ -32,10 +32,11 @@ const (
 // Nova API request label values recorded on api_requests_total /
 // api_request_duration_seconds.
 const (
-	apiMethodFetchServers = "fetch_servers"
-	apiMethodFetchServer  = "fetch_server"
-	apiMethodFetchFlavor  = "fetch_flavor"
-	apiMethodFetchFlavors = "fetch_flavors"
+	apiMethodFetchServers      = "fetch_servers"
+	apiMethodFetchServer       = "fetch_server"
+	apiMethodFetchFlavor       = "fetch_flavor"
+	apiMethodFetchFlavorByName = "fetch_flavor_by_name"
+	apiMethodFetchFlavors      = "fetch_flavors"
 
 	apiMethodLiveMigrateServer = "live_migrate_server"
 	apiMethodMigrateServer     = "migrate_server"
@@ -328,6 +329,21 @@ func (c *meteredOpenStackClient) FetchFlavor(ctx context.Context, id string) (*f
 		outcome = apiOutcomeError
 	}
 	c.metrics.observeAPIRequest(apiMethodFetchFlavor, outcome, start)
+	return flavor, err
+}
+
+// FetchFlavorByName records the flavor lookup by name around the delegate.
+func (c *meteredOpenStackClient) FetchFlavorByName(ctx context.Context, name string) (*flavors.Flavor, error) {
+	start := time.Now()
+	flavor, err := c.delegate.FetchFlavorByName(ctx, name)
+	outcome := apiOutcomeSuccess
+	switch {
+	case err != nil:
+		outcome = apiOutcomeError
+	case flavor == nil:
+		outcome = apiOutcomeNotFound
+	}
+	c.metrics.observeAPIRequest(apiMethodFetchFlavorByName, outcome, start)
 	return flavor, err
 }
 

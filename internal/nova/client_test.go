@@ -366,6 +366,36 @@ func TestFetchServer_notFoundIsGone(t *testing.T) {
 	}
 }
 
+func TestFetchFlavorByName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/flavors/detail":
+			w.Header().Set("Content-Type", "application/json")
+			writeJSON(t, w, `{"flavors":[{"id":"a","name":"m1.small","vcpus":1,"ram":512},{"id":"b","name":"m1.large","vcpus":4,"ram":8192}]}`)
+		case "/flavors/b/os-extra_specs":
+			writeJSON(t, w, `{"extra_specs":{"`+hypervisorTypeExtraSpec+`":"qemu"}}`)
+		default:
+			t.Errorf("unexpected request URL: %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := newTestOpenStackClient(srv, "tok", "")
+	flavor, err := client.FetchFlavorByName(context.Background(), "m1.large")
+	if err != nil {
+		t.Fatalf("FetchFlavorByName error: %v", err)
+	}
+	if flavor == nil || flavor.ID != "b" || flavor.ExtraSpecs[hypervisorTypeExtraSpec] != "qemu" {
+		t.Errorf("flavor = %+v, want id b with qemu extra specs", flavor)
+	}
+
+	flavor, err = client.FetchFlavorByName(context.Background(), "missing")
+	if err != nil || flavor != nil {
+		t.Errorf("got (%+v, %v), want (nil, nil) for an unknown name", flavor, err)
+	}
+}
+
 func TestFetchServer_errorOnNon200(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
