@@ -60,6 +60,21 @@ Each remote apiserver must accept the manager ServiceAccount's tokens
 (Kubernetes structured auth); no extra RBAC is needed for home-cluster VMs.
 Set `multicluster.enabled=false` to drop the Secret, mount, and flag entirely.
 
+## Shutoff virtual machines
+
+Nova servers in `SHUTOFF` are exposed as `VirtualMachine` resources just like
+running servers, provided they have a managed QEMU/Cloud Hypervisor flavor and
+an availability zone. The Nova sync controller records `status.nova.status`
+and `status.nova.host`, and keeps their full flavor-sized CPU and memory
+requirements. Powering a VM off does not delete its resource or clear Cortex's
+scheduling intent and Placement consumers.
+
+`NovaSynced=True/OK` means the Nova observation was synced, not that the VM is
+running. The Nova controller does not populate the `Running` condition or
+`status.host` (the separately observed runtime host). Consumers must not use
+their absence to discard shutoff VMs from capacity accounting or host drains.
+Use a `Cold` migration to move a shutoff VM off a healthy host.
+
 ## Virtual machine migrations
 
 A `VirtualMachineMigration` (short name `vmm`) asks the operator to migrate a

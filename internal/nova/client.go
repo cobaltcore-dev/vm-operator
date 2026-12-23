@@ -27,8 +27,9 @@ import (
 // attributes) rather than going through a translation layer.
 type OpenStackClient interface {
 	// FetchServers returns all non-deleted Nova servers as they exist right
-	// now. The poll loop diffs this snapshot against the VM CRDs to decide
-	// which uuids to enqueue for reconciliation.
+	// now, including SHUTOFF servers. Power state must not filter out VMs that
+	// still occupy a host and need capacity accounting or rescheduling. The poll
+	// loop diffs this snapshot against the VM CRDs to decide which uuids to enqueue.
 	FetchServers(ctx context.Context) ([]servers.Server, error)
 
 	// FetchServer returns the current state of a single Nova server by uuid.
