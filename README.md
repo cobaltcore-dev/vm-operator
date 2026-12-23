@@ -75,9 +75,6 @@ running. The Nova controller does not populate the `Running` condition or
 their absence to discard shutoff VMs from capacity accounting or host drains.
 Use a `Cold` migration to move a shutoff VM off a healthy host.
 
-See [shutoff VM behavior and validation](docs/shutoff-vms.md) for regression
-coverage and the remaining Cortex capacity/drain integration checks.
-
 ## Virtual machine migrations
 
 A `VirtualMachineMigration` (short name `vmm`) asks the operator to migrate a

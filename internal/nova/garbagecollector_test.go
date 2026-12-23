@@ -290,6 +290,36 @@ func TestGarbageCollector_keepsHealthyVM(t *testing.T) {
 	}
 }
 
+func TestGarbageCollector_ShutoffRetention(t *testing.T) {
+	for _, deletion := range []string{"not marked", "future mark", "expired mark"} {
+		t.Run(deletion, func(t *testing.T) {
+			vm := seedVM(testVMUUID, &servers.Server{ID: testVMUUID, Status: "SHUTOFF", Host: "compute-1"})
+			vm.CreationTimestamp = metav1.NewTime(time.Now().Add(-24 * time.Hour))
+			meta.SetStatusCondition(&vm.Status.Conditions, metav1.Condition{
+				Type: v1alpha1.ConditionTypeNovaSynced, Status: metav1.ConditionTrue, Reason: v1alpha1.ConditionReasonNovaSyncedOK,
+			})
+			meta.SetStatusCondition(&vm.Status.Conditions, metav1.Condition{
+				Type: v1alpha1.ConditionTypeRunning, Status: metav1.ConditionFalse, Reason: v1alpha1.ConditionReasonRunningShutoff,
+			})
+			switch deletion {
+			case "future mark":
+				vm.Status.DeletionTime = new(metav1.NewTime(time.Now().Add(time.Hour)))
+			case "expired mark":
+				vm.Status.DeletionTime = new(metav1.NewTime(time.Now().Add(-time.Hour)))
+			}
+			c := &GarbageCollector{Client: newTestClient(t, newTestScheme(t), vm)}
+			res, err := c.Reconcile(context.Background(), request())
+			if err != nil {
+				t.Fatalf("Reconcile: %v", err)
+			}
+			got := getVM(t, c)
+			if got.Status.DeletionTime != nil || res.RequeueAfter != 0 || pruneRelevant(&got) {
+				t.Errorf("shutoff VM must be retained without a deletion mark or requeue: status=%+v result=%+v", got.Status, res)
+			}
+		})
+	}
+}
+
 // assertDeleted fails the test unless the named VM is gone.
 func assertDeleted(t *testing.T, c client.Reader, name string) {
 	t.Helper()

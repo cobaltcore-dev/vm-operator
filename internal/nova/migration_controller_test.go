@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/gophercloud/gophercloud/v2"
+	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/flavors"
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/migrations"
 	"github.com/gophercloud/gophercloud/v2/openstack/compute/v2/servers"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -452,6 +454,53 @@ func TestMigrationController_ColdMigrationIsConfirmed(t *testing.T) {
 	os.migrations[0].Status = "confirmed"
 	_, got = reconcileVMM(t, c, "cold")
 	wantCondition(t, got, v1alpha1.VMMConditionTypeSucceeded, metav1.ConditionTrue, v1alpha1.VMMConditionReasonSucceededCompleted)
+}
+
+func TestMigrationController_ShutoffColdMigration(t *testing.T) {
+	os := &fakeOpenStackClient{
+		result:   []servers.Server{{ID: testVMUUID, Status: "SHUTOFF", Host: "node001", AvailabilityZone: "qa-de-1a", Flavor: map[string]any{"id": "f"}}},
+		flavors:  map[string]*flavors.Flavor{"f": qemuFlavor("f", 4, 8192)},
+		onAction: recordOnAction("m-cold", novaMigrationTypeCold),
+	}
+	conv := mustConvert(t, &os.result[0], os.flavors["f"])
+	vm := conv.DeepCopy()
+	vmm := testVMM("cold", v1alpha1.MigrationTypeCold, time.Minute)
+	vmm.Spec.TargetHost = &v1alpha1.HostRef{Name: "node002"}
+	c := newMigrationController(t, os, vm, vmm)
+
+	_, got := reconcileVMM(t, c, "cold")
+	wantCondition(t, got, v1alpha1.VMMConditionTypeInitiated, metav1.ConditionUnknown, v1alpha1.VMMConditionReasonInitiatedRequesting)
+	if len(os.actions) != 1 || os.actions[0].method != apiMethodMigrateServer || os.actions[0].host == nil || *os.actions[0].host != "node002" {
+		t.Fatalf("actions = %+v, want one cold migration to node002", os.actions)
+	}
+	if got.Status.SourceHost == nil || got.Status.SourceHost.Name != "node001" {
+		t.Errorf("source host = %v, want node001", got.Status.SourceHost)
+	}
+	os.migrations[0].Status = "finished"
+	_, got = reconcileVMM(t, c, "cold")
+	wantCondition(t, got, v1alpha1.VMMConditionTypeMigrating, metav1.ConditionTrue, v1alpha1.VMMConditionReasonMigratingConfirming)
+	if os.confirms != 1 {
+		t.Fatalf("resize confirmations = %d, want 1", os.confirms)
+	}
+	os.migrations[0].Status = "confirmed"
+	_, got = reconcileVMM(t, c, "cold")
+	wantCondition(t, got, v1alpha1.VMMConditionTypeSucceeded, metav1.ConditionTrue, v1alpha1.VMMConditionReasonSucceededCompleted)
+	if len(os.actions) != 1 {
+		t.Error("cold migration request was repeated")
+	}
+
+	os.result[0].Host = "node002"
+	syncer := &Controller{Client: c.Client, OpenStack: os, WatchMigrations: true}
+	if _, err := syncer.Reconcile(context.Background(), request()); err != nil {
+		t.Fatalf("sync migrated VM: %v", err)
+	}
+	moved := getVM(t, syncer)
+	if moved.Status.Nova.Status != "SHUTOFF" || moved.Status.Nova.Host != "node002" || !equality.Semantic.DeepEqual(moved.Spec.Resources, vm.Spec.Resources) {
+		t.Errorf("migrated shutoff VM lost state, host or resources: %+v", moved)
+	}
+	if cond := meta.FindStatusCondition(moved.Status.Conditions, v1alpha1.ConditionTypeMigrating); cond == nil || cond.Status != metav1.ConditionFalse || cond.Reason != v1alpha1.ConditionReasonMigratingCompleted {
+		t.Errorf("VM migration condition = %+v, want False/Completed", cond)
+	}
 }
 
 func TestMigrationController_Evacuation(t *testing.T) {
