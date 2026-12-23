@@ -156,6 +156,7 @@ func ConvertToVirtualMachine(server *servers.Server, flavor *flavors.Flavor, reg
 			AZ:             server.AvailabilityZone,
 			Region:         region,
 			HypervisorType: &hypervisorType,
+			// Capacity requests stay flavor-sized even when the VM is SHUTOFF.
 			Resources: map[v1alpha1.ResourceName]resource.Quantity{
 				v1alpha1.ResourceCPU: *resource.
 					NewQuantity(int64(flavor.VCPUs), resource.DecimalSI),
